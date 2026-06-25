@@ -1,0 +1,17 @@
+# Node
+node_modules/
+dist/
+build/
+.pnpm-debug.log
+
+# Environment variables
+.env
+.env.local
+
+# Databases/caches
+pgdata/
+.eslintcache
+
+# Project storage (extracted products images)
+apps/api/storage/products/*
+!apps/api/storage/products/.gitkeep

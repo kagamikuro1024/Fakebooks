@@ -1,0 +1,80 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model Product {
+  id              String   @id @default(uuid())
+  productCode     String   @unique @map("product_code")
+  name            String
+  imageUrl        String?  @map("image_url")
+  imageSource     String?  @map("image_source") // EMBEDDED | URL | NONE
+  quantity        Int      @default(0)
+  status          String?                       // e.g. "Còn hàng"
+  description     String?
+  price           Decimal? @db.Decimal(15, 2)
+  discountPercent Decimal? @map("discount_percent") @db.Decimal(5, 2)
+  finalPrice      Decimal? @map("final_price") @db.Decimal(15, 2)
+  brand           String?
+  warranty        String?
+  dimensions      String?
+  color           String?
+  source          String?
+  productUrl      String?  @map("product_url")
+  rawData         Json?    @map("raw_data")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@map("products")
+}
+
+model Conversation {
+  id            String    @id @default(uuid())
+  fakeUserId    String?   @map("fake_user_id")
+  customerName  String?   @map("customer_name")
+  status        String    @default("BOT") // BOT | HUMAN | PAUSED
+  lastMessage   String?   @map("last_message")
+  handoffReason String?   @map("handoff_reason")
+  messages      Message[]
+  aiLogs        AiLog[]
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  @@map("conversations")
+}
+
+model Message {
+  id             String       @id @default(uuid())
+  conversationId String       @map("conversation_id")
+  conversation   Conversation @relation(fields: [conversationId], references: [id])
+  senderType     String       @map("sender_type") // CUSTOMER | AI | HUMAN | SYSTEM
+  content        String
+  messageType    String       @default("text") @map("message_type") // text | product_cards
+  metadata       Json? // e.g. { products: [...] } for product_cards
+  createdAt      DateTime     @default(now()) @map("created_at")
+
+  @@map("messages")
+}
+
+model AiLog {
+  id                String       @id @default(uuid())
+  conversationId    String       @map("conversation_id")
+  conversation      Conversation @relation(fields: [conversationId], references: [id])
+  userMessage       String?      @map("user_message")
+  aiResponse        String?      @map("ai_response")
+  confidence        Decimal?     @db.Decimal(5, 2)
+  handoff           Boolean      @default(false)
+  handoffReason     String?      @map("handoff_reason")
+  retrievedProducts Json?        @map("retrieved_products")
+  rawRequest        Json?        @map("raw_request")
+  rawResponse       Json?        @map("raw_response")
+  latencyMs         Int?         @map("latency_ms")
+  errorCode         String?      @map("error_code") // e.g. AI_SERVER_ERROR
+  createdAt         DateTime     @default(now()) @map("created_at")
+
+  @@map("ai_logs")
+}
