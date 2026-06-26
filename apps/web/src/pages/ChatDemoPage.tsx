@@ -20,6 +20,7 @@ export const ChatDemoPage: React.FC = () => {
     clearActiveConversation,
     createConversation,
     sendMessage,
+    sendImage,
     handoffConversation,
     resumeAi,
   } = useChatStore();
@@ -89,6 +90,7 @@ export const ChatDemoPage: React.FC = () => {
           messages={conversationMessages}
           isSending={isSendingMessage}
           onSend={sendMessage}
+          onSendImage={sendImage}
           onResume={resumeAi}
           onProductDetailClick={setSelectedProduct}
           onToggleSidebar={handleToggleRightPanel}

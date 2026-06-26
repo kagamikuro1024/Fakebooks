@@ -26,9 +26,11 @@ export interface MessageDTO {
   conversationId: string;
   senderType: SenderType;
   content: string;
-  messageType: 'text' | 'product_cards';
+  messageType: 'text' | 'product_cards' | 'image';
   metadata: {
     products?: ProductDTO[];
+    imageUrl?: string;
+    caption?: string;
   } | null;
   createdAt: Date | string;
 }

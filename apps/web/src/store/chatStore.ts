@@ -16,6 +16,7 @@ interface ChatState {
   clearActiveConversation: () => void;
   createConversation: (customerName: string) => Promise<string | null>;
   sendMessage: (content: string) => Promise<void>;
+  sendImage: (file: File, caption?: string) => Promise<void>;
   handoffConversation: (reason: string) => Promise<void>;
   resumeAi: () => Promise<void>;
 }
@@ -149,6 +150,51 @@ export const useChatStore = create<ChatState>((set, get) => ({
     } catch (err) {
       console.error('Failed to send message:', err);
     } finally {
+      set({ isSendingMessage: false });
+    }
+  },
+
+  sendImage: async (file: File, caption?: string) => {
+    const { activeConversationId } = get();
+    if (!activeConversationId) return;
+
+    const previewUrl = URL.createObjectURL(file);
+    const tempMsg: MessageDTO = {
+      id: 'temp-' + Date.now(),
+      conversationId: activeConversationId,
+      senderType: 'CUSTOMER',
+      content: caption?.trim() || '[Đã gửi một hình ảnh]',
+      messageType: 'image',
+      metadata: { imageUrl: previewUrl, caption: caption?.trim() || '' },
+      createdAt: new Date().toISOString(),
+    };
+
+    set((state) => ({
+      isSendingMessage: true,
+      messages: {
+        ...state.messages,
+        [activeConversationId]: [...(state.messages[activeConversationId] || []), tempMsg],
+      },
+    }));
+
+    try {
+      const form = new FormData();
+      form.append('conversationId', activeConversationId);
+      if (caption?.trim()) form.append('message', caption.trim());
+      form.append('image', file);
+
+      const res = await api.post('/chat/send-image', form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+
+      if (res.data.success) {
+        await get().fetchMessages(activeConversationId);
+        await get().fetchConversations();
+      }
+    } catch (err) {
+      console.error('Failed to send image:', err);
+    } finally {
+      URL.revokeObjectURL(previewUrl);
       set({ isSendingMessage: false });
     }
   },

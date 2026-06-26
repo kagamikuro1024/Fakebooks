@@ -1,4 +1,4 @@
-import { IAiGateway, ChatRequestPayload, ChatResponseData, SyncKbResponseData } from './types';
+import { IAiGateway, ChatRequestPayload, ChatResponseData, SyncKbResponseData, ChatImageInput } from './types';
 import prisma from '../../lib/prisma';
 import { ProductDTO } from '@fakebook/shared';
 
@@ -184,6 +184,19 @@ export const mockAiGateway: IAiGateway = {
       handoffReason: 'OUT_OF_KB',
       tags: ['Ngoài dữ liệu'],
       retrievedProducts: [],
+    };
+  },
+
+  async chatImage(_payload: ChatRequestPayload, _image: ChatImageInput): Promise<ChatResponseData> {
+    // Mock không nhận diện ảnh — chuyển người thật để demo luồng. (Live mode dùng Gemini Vision.)
+    return {
+      reply: 'Dạ em đã nhận được ảnh của mình. Ở chế độ thử nghiệm em chưa nhận diện ảnh tự động được, em xin chuyển tư vấn viên kiểm tra giúp mình nhé ạ.',
+      confidence: 0.4,
+      handoff: true,
+      handoffReason: 'OUT_OF_KB',
+      tags: ['Ngoài dữ liệu'],
+      retrievedProducts: [],
+      debug: { intent: 'IMAGE_PRODUCT_SEARCH', model: 'mock' },
     };
   },
 

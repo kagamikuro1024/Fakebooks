@@ -25,7 +25,7 @@ class AgentState(TypedDict):
 
 # 3. Khởi tạo LLM và Tools
 tools_list = [search_products, identify_product_from_image]
-llm = ChatDeepSeek(model="deepseek-v4-flash")
+llm = ChatDeepSeek(model=os.getenv("DEEPSEEK_MODEL"))
 llm_with_tools = llm.bind_tools(tools_list)
 
 # 4. Agent Node

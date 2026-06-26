@@ -50,6 +50,7 @@ ACCEPT_STALE_COMPLETE_CACHE = os.getenv("IMAGE_EMBED_ACCEPT_STALE_COMPLETE_CACHE
     "true",
     "yes",
 }
+RATE_LIMIT_MARKERS = ("429", "RESOURCE_EXHAUSTED", "rate limit", "quota")
 
 
 @dataclass
@@ -95,6 +96,22 @@ def _mime_type(path: str) -> str:
     if suffix == ".webp":
         return "image/webp"
     return "image/jpeg"
+
+
+def _is_rate_limit_error(exc: Exception) -> bool:
+    message = str(exc).lower()
+    return any(marker.lower() in message for marker in RATE_LIMIT_MARKERS)
+
+
+def _compact_error(exc: Exception, max_len: int = 500) -> str:
+    message = " ".join(str(exc).split())
+    if len(message) <= max_len:
+        return message
+    return message[: max_len - 3] + "..."
+
+
+def _log_embed(message: str) -> None:
+    print(message, flush=True)
 
 
 class ProductImageSearcher:
@@ -274,18 +291,68 @@ class ProductImageSearcher:
         self._catalog = None
         fingerprint = self._catalog_fingerprint()
         cached_vectors = {} if force else self._cached_vectors(fingerprint)
+        total = len(self.products)
+        cached_count = len(cached_vectors)
+        missing_count = max(0, total - cached_count)
+
+        _log_embed(
+            "🧠 Bắt đầu build image embeddings: "
+            f"total={total}, cached={cached_count}, missing={missing_count}, "
+            f"force={force}, throttle={EMBED_THROTTLE_SECONDS}s, "
+            f"retryWait={EMBED_RETRY_SECONDS}s, maxRetries={EMBED_MAX_RETRIES}, "
+            f"model={EMBED_MODEL}, dim={EMBED_DIM}"
+        )
 
         catalog: list[tuple[dict[str, Any], list[float]]] = []
-        for product in self.products:
+        started_at = time.perf_counter()
+        embedded_new = 0
+        reused_cached = 0
+
+        for index, product in enumerate(self.products, start=1):
+            product_id = product["product_id"]
+            image_path = product["image_path"]
             vector = cached_vectors.get(product["product_id"])
             if vector is None:
-                vector = self._embed_image(product["image_path"], role="document")
-                if EMBED_THROTTLE_SECONDS > 0:
+                item_started_at = time.perf_counter()
+                _log_embed(f"  [{index}/{total}] EMBED {product_id} | {image_path}")
+                try:
+                    vector = self._embed_image(
+                        image_path,
+                        role="document",
+                        label=f"{product_id} ({index}/{total})",
+                    )
+                except Exception as exc:
+                    _log_embed(
+                        f"  [{index}/{total}] ❌ Lỗi embed {product_id}: "
+                        f"{type(exc).__name__}: {_compact_error(exc)}"
+                    )
+                    if _is_rate_limit_error(exc):
+                        _log_embed(
+                            "  ↳ Phát hiện rate limit/429. Tăng "
+                            "IMAGE_EMBED_THROTTLE_SECONDS hoặc IMAGE_EMBED_RETRY_SECONDS rồi chạy lại; "
+                            "cache đã lưu các ảnh hoàn tất trước đó."
+                        )
+                    raise
+                embedded_new += 1
+                elapsed = time.perf_counter() - item_started_at
+                _log_embed(f"  [{index}/{total}] ✅ DONE {product_id} ({elapsed:.1f}s)")
+                if EMBED_THROTTLE_SECONDS > 0 and index < total:
+                    _log_embed(f"  [{index}/{total}] ⏳ Nghỉ {EMBED_THROTTLE_SECONDS}s trước request tiếp theo...")
                     time.sleep(EMBED_THROTTLE_SECONDS)
+            else:
+                reused_cached += 1
+                _log_embed(f"  [{index}/{total}] SKIP {product_id} | đã có cache")
             catalog.append((product, vector))
             self._save_cache(fingerprint, catalog)
+            _log_embed(f"  [{index}/{total}] 💾 Đã lưu cache tạm thời: {len(catalog)}/{total}")
         self._save_cache(fingerprint, catalog)
         self._catalog = catalog
+        total_elapsed = time.perf_counter() - started_at
+        _log_embed(
+            "✅ Hoàn tất image embeddings: "
+            f"embedded_new={embedded_new}, reused_cached={reused_cached}, "
+            f"total={len(catalog)}/{total}, elapsed={total_elapsed:.1f}s, cache={self.cache_path}"
+        )
         return {
             "products": len(self.products),
             "embedded": len(catalog),
@@ -319,13 +386,18 @@ class ProductImageSearcher:
         with open(self.cache_path, "w", encoding="utf-8") as f:
             json.dump(payload, f)
 
-    def _embed_image(self, image_path: str, role: str = "query") -> list[float]:
+    def _embed_image(self, image_path: str, role: str = "query", label: str | None = None) -> list[float]:
         prefix = QUERY_PREFIX if role == "query" else DOCUMENT_PREFIX
+        context = label or Path(image_path).name
         with open(image_path, "rb") as f:
             image_bytes = f.read()
 
         for attempt in range(EMBED_MAX_RETRIES + 1):
             try:
+                _log_embed(
+                    f"    Gemini embed request: {context} "
+                    f"attempt={attempt + 1}/{EMBED_MAX_RETRIES + 1}"
+                )
                 response = self._client.models.embed_content(
                     model=EMBED_MODEL,
                     contents=[
@@ -339,8 +411,17 @@ class ProductImageSearcher:
                 )
                 break
             except Exception as exc:
-                if attempt >= EMBED_MAX_RETRIES or ("429" not in str(exc) and "RESOURCE_EXHAUSTED" not in str(exc)):
+                is_rate_limited = _is_rate_limit_error(exc)
+                _log_embed(
+                    f"    Gemini embed error: {context} "
+                    f"attempt={attempt + 1}/{EMBED_MAX_RETRIES + 1} "
+                    f"{type(exc).__name__}: {_compact_error(exc)}"
+                )
+                if is_rate_limited:
+                    _log_embed(f"    RATE_LIMIT/429 detected for {context}.")
+                if attempt >= EMBED_MAX_RETRIES or not is_rate_limited:
                     raise
+                _log_embed(f"    Retry sau {EMBED_RETRY_SECONDS}s...")
                 time.sleep(EMBED_RETRY_SECONDS)
         if not response.embeddings:
             raise ValueError("Gemini embedding response did not include vectors.")

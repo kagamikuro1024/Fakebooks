@@ -62,7 +62,14 @@ export interface SyncKbResponseData {
   embeddingModel?: string;
 }
 
+export interface ChatImageInput {
+  buffer: Buffer;
+  filename: string;
+  mimetype: string;
+}
+
 export interface IAiGateway {
   chat(payload: ChatRequestPayload): Promise<ChatResponseData>;
+  chatImage(payload: ChatRequestPayload, image: ChatImageInput): Promise<ChatResponseData>;
   syncKb(products: ProductDTO[]): Promise<SyncKbResponseData>;
 }

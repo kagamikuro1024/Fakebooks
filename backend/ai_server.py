@@ -26,7 +26,7 @@ os.environ.setdefault("PRODUCT_CHUNKS_JSON", str(BASE_DIR / "data" / "chunks.jso
 os.environ.setdefault("PRODUCT_IMAGES_DIR", str(BASE_DIR / "data" / "images"))
 
 import tools as agent_tools
-from product_kb import IN_STOCK_STATUS, ProductKB, SearchHit, canonical_category_query, format_vnd, normalize_text
+from product_kb import IN_STOCK_STATUS, ProductKB, SearchHit, format_vnd
 
 SERVICE_NAME = "ai-sales-chatbot"
 SERVICE_VERSION = "1.0.0"
@@ -498,8 +498,6 @@ def _with_low_confidence_handoff(data: dict, request: ChatRequest) -> dict:
 def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
     started = perf_counter()
     text = request.message.text.strip()
-    raw_hits = kb.search(text, limit=4) if text else []
-    hits = _meaningful_hits(text, raw_hits)
 
     if not text:
         data = {
@@ -517,16 +515,30 @@ def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
         }
         return _with_low_confidence_handoff(data, request)
 
+    # Số điện thoại là THỰC THỂ (regex), không phải keyword ý định — giữ lại.
     if request.businessRules.handoffWhenPhoneDetected and PHONE_RE.search(text):
         classification = IntentClassification(
             intent="CUSTOMER_PHONE",
             confidence=0.98,
-            reason="Phone number entity detected before LLM intent routing.",
+            reason="Phone number entity detected.",
         )
-        return _handoff_data("CUSTOMER_PHONE", request, hits, classification, started)
+        phone_hits = _meaningful_hits(text, kb.search(text, limit=4))
+        return _handoff_data("CUSTOMER_PHONE", request, phone_hits, classification, started)
 
-    classification = _classify_rule_first_intent(text) or _classify_intent_with_llm(request, hits)
+    # Truy hồi thô làm ngữ cảnh cho LLM phân loại.
+    raw_hits = _meaningful_hits(text, kb.search(text, limit=4))
+
+    # FULL-LLM intent: hiểu cả viết tắt / tiếng lóng / không dấu (không còn keyword gate).
+    classification = _classify_intent_with_llm(request, raw_hits)
     final_intent = classification.intent
+
+    # Truy hồi cuối dùng searchQuery LLM đã làm sạch (nếu có) để khớp dù khách viết tắt.
+    if classification.search_query:
+        hits = _meaningful_hits(classification.search_query, kb.search(classification.search_query, limit=4))
+        if not hits:
+            hits = raw_hits
+    else:
+        hits = raw_hits
 
     if final_intent == "CUSTOMER_PHONE" and request.businessRules.handoffWhenPhoneDetected:
         return _handoff_data("CUSTOMER_PHONE", request, hits, classification, started)

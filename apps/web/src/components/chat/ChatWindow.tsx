@@ -10,6 +10,7 @@ interface ChatWindowProps {
   messages: MessageDTO[];
   isSending: boolean;
   onSend: (text: string) => void;
+  onSendImage: (file: File, caption?: string) => void;
   onResume: () => void;
   onProductDetailClick: (product: ProductDTO) => void;
   onToggleSidebar: () => void;
@@ -29,6 +30,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   messages,
   isSending,
   onSend,
+  onSendImage,
   onResume,
   onProductDetailClick,
   onToggleSidebar,
@@ -105,6 +107,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       <Composer
         status={conversation.status}
         onSend={onSend}
+        onSendImage={onSendImage}
         onResume={onResume}
         isSending={isSending}
       />

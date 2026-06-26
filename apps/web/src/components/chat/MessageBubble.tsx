@@ -27,6 +27,39 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
   const isCustomer = senderType === 'CUSTOMER';
   const products = (metadata as any)?.products as ProductDTO[] | undefined;
+  const imageUrl = (metadata as any)?.imageUrl as string | undefined;
+  const caption = (metadata as any)?.caption as string | undefined;
+  const resolveImg = (url: string) => {
+    if (url.startsWith('blob:') || url.startsWith('http')) return url;
+    return `${apiUrl.replace('/api', '')}${url}`;
+  };
+
+  if (messageType === 'image' && imageUrl) {
+    return (
+      <div className={`flex flex-col my-1 max-w-[85%] ${isCustomer ? 'self-end items-end' : 'self-start items-start'}`}>
+        <div
+          className={`overflow-hidden shadow-sm border border-fb-border rounded-bubble ${
+            isCustomer ? 'rounded-br-sm' : 'rounded-bl-sm'
+          }`}
+        >
+          <img
+            src={resolveImg(imageUrl)}
+            alt="Ảnh khách gửi"
+            className="max-w-[220px] max-h-[260px] object-cover block"
+          />
+        </div>
+        {caption && (
+          <div
+            className={`px-3.5 py-1.5 mt-1 rounded-bubble text-[15px] shadow-sm ${
+              isCustomer ? 'bg-fb-blue-msg text-white rounded-br-sm' : 'bg-fb-bubble-ai text-fb-text rounded-bl-sm'
+            }`}
+          >
+            {caption}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className={`flex flex-col my-1 max-w-[85%] ${isCustomer ? 'self-end items-end' : 'self-start items-start'}`}>

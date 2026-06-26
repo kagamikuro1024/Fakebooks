@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { IAiGateway, ChatRequestPayload, ChatResponseData, SyncKbResponseData } from './types';
+import { IAiGateway, ChatRequestPayload, ChatResponseData, SyncKbResponseData, ChatImageInput } from './types';
 import { env } from '../../config/env';
 import { ProductDTO } from '@fakebook/shared';
 
@@ -36,6 +36,42 @@ export const liveAiGateway: IAiGateway = {
           error: error.message,
           code: 'AI_SERVER_ERROR',
         },
+      };
+    }
+  },
+
+  async chatImage(payload: ChatRequestPayload, image: ChatImageInput): Promise<ChatResponseData> {
+    try {
+      const form = new FormData();
+      form.append('conversationId', payload.conversationId);
+      form.append('customer', JSON.stringify(payload.customer));
+      form.append('channel', payload.channel);
+      form.append('text', payload.message.text || '');
+      form.append('conversationHistory', JSON.stringify(payload.conversationHistory));
+      form.append('businessRules', JSON.stringify(payload.businessRules));
+      form.append('image', new Blob([image.buffer], { type: image.mimetype }), image.filename);
+
+      const response = await client.post('/v1/chat/image', form, {
+        headers: { 'Authorization': `Bearer ${env.AI_API_KEY}` },
+        timeout: env.AI_IMAGE_TIMEOUT_MS,
+        maxBodyLength: Infinity,
+        maxContentLength: Infinity,
+      });
+
+      if (response.data && response.data.success && response.data.data) {
+        return response.data.data;
+      }
+      throw new Error(response.data?.error?.message || 'Lỗi nhận diện ảnh từ AI Server');
+    } catch (error: any) {
+      console.error('❌ Lỗi nhận diện ảnh AI:', error.message);
+      return {
+        reply: 'Dạ hệ thống nhận diện ảnh hiện đang bận, em xin chuyển tư vấn viên hỗ trợ mình ngay ạ.',
+        confidence: 0,
+        handoff: true,
+        handoffReason: 'AI_SERVER_ERROR',
+        tags: ['Lỗi AI Server'],
+        retrievedProducts: [],
+        debug: { error: error.message, code: 'AI_SERVER_ERROR' },
       };
     }
   },

@@ -1,10 +1,11 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Send, Play } from 'lucide-react';
+import { Send, Play, Paperclip } from 'lucide-react';
 import { ConversationStatus } from '@fakebook/shared';
 
 interface ComposerProps {
   status: ConversationStatus;
   onSend: (text: string) => void;
+  onSendImage: (file: File, caption?: string) => void;
   onResume: () => void;
   isSending: boolean;
 }
@@ -12,11 +13,23 @@ interface ComposerProps {
 export const Composer: React.FC<ComposerProps> = ({
   status,
   onSend,
+  onSendImage,
   onResume,
   isSending,
 }) => {
   const [text, setText] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file && !isSending) {
+      onSendImage(file, text.trim() || undefined);
+      setText('');
+      if (textareaRef.current) textareaRef.current.style.height = 'auto';
+    }
+    e.target.value = '';
+  };
 
   const handleSend = () => {
     if (text.trim() && !isSending) {
@@ -63,6 +76,22 @@ export const Composer: React.FC<ComposerProps> = ({
 
   return (
     <div className="p-3 border-t border-fb-border bg-white flex items-end gap-2 shrink-0">
+      <button
+        type="button"
+        onClick={() => fileInputRef.current?.click()}
+        disabled={isSending}
+        title="Gửi ảnh sản phẩm để AI nhận diện"
+        className="p-2.5 text-fb-blue hover:bg-fb-hover rounded-full transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+      >
+        <Paperclip size={18} />
+      </button>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/gif"
+        onChange={handleImageSelect}
+        className="hidden"
+      />
       <textarea
         ref={textareaRef}
         rows={1}
