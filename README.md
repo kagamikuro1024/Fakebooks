@@ -1,3 +1,13 @@
+---
+title: Fakebook AI Sales
+emoji: 🛍️
+colorFrom: blue
+colorTo: indigo
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # Fakebook AI Sales — Hệ thống tư vấn bán hàng gia dụng
 
 Mô phỏng một shop bán đồ gia dụng trên **Facebook Messenger giả lập**, ghép với **lõi AI thật** (FastAPI + LangGraph + DeepSeek + Gemini Vision). Tư vấn đúng theo dữ liệu sản phẩm, hiểu cả tin nhắn **viết tắt/không dấu**, và **tư vấn bằng hình ảnh 2 chiều** (khách gửi ảnh để AI nhận diện; AI trả card kèm ảnh).

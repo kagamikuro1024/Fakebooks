@@ -67,7 +67,7 @@ PRODUCT_CATEGORY_PHRASES = (
 def normalize_text(text: str | None) -> str:
     value = unicodedata.normalize("NFKD", str(text or ""))
     value = "".join(char for char in value if not unicodedata.combining(char))
-    value = value.lower()
+    value = value.lower().replace("đ", "d")  # đ là chữ riêng (không phải dấu) -> map sang d
     value = re.sub(r"[^a-z0-9]+", " ", value)
     return re.sub(r"\s+", " ", value).strip()
 
@@ -98,6 +98,118 @@ def meaningful_query_tokens(text: str | None) -> list[str]:
     category_query = canonical_category_query(text)
     source = category_query or normalize_text(text)
     return [token for token in tokenize(source) if token not in QUERY_STOP_WORDS]
+
+
+# ── Trích ràng buộc GIÁ (entity, không phải keyword ý định) ──
+_PRICE_UNIT_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*(trieu|tr|cu|nghin|ngan|k)?")
+_MAX_HINT = ("duoi", "thap hon", "khong qua", "toi da", "re hon", "chua toi", "chua den", "it hon", "khong toi")
+_MIN_HINT = ("tren", "cao hon", "hon", "toi thieu", "it nhat", "tu", "cao cap hon")
+_MID_HINT = ("tam", "khoang", "gan", "co tam")
+
+
+def _has_hint(norm: str, hints: tuple) -> bool:
+    return any(re.search(rf"(?<![a-z]){re.escape(h)}(?![a-z])", norm) for h in hints)
+
+
+def _value_to_vnd(raw: str, unit: str | None) -> int | None:
+    try:
+        n = float(raw.replace(",", "."))
+    except ValueError:
+        return None
+    if unit in ("trieu", "tr", "cu"):
+        return int(n * 1_000_000)
+    if unit in ("nghin", "ngan", "k"):
+        return int(n * 1_000)
+    if n >= 100_000:  # số lớn không đơn vị: coi là VND nguyên
+        return int(n)
+    return None  # số nhỏ không đơn vị (1, 8, 45...) -> mơ hồ, bỏ qua
+
+
+def parse_price_constraint(text: str | None) -> tuple[int | None, int | None]:
+    """Trích ràng buộc giá từ câu khách. Trả (min_price, max_price) theo VND.
+    Vd: 'dưới 1 triệu' -> (None, 1000000); 'tầm 500k' -> (400000, 600000);
+    '1-2 triệu' -> (1000000, 2000000); '2tr4' -> (None, 2400000)."""
+    if not text:
+        return (None, None)
+    low = text.lower()
+    # Chuẩn hoá khoảng giá chia sẻ đơn vị TRƯỚC khi bỏ dấu: "1-2 triệu" -> "1 triệu 2 triệu".
+    range_re = re.compile(
+        r"(\d+(?:[.,]\d+)?)\s*(?:-|–|—|đến|den|tới|toi)\s*(\d+(?:[.,]\d+)?)\s*"
+        r"(triệu|trieu|tr|củ|cu|nghìn|nghin|ngàn|ngan|k)\b"
+    )
+    had_range = bool(range_re.search(low))
+    low = range_re.sub(r"\1 \3 \2 \3", low)
+    norm = normalize_text(low)
+    norm = re.sub(r"(\d+)\s*tr\s*(\d)\b", r"\1.\2 trieu", norm)  # 2tr4 -> 2.4 trieu
+    norm = re.sub(r"(\d+)\s*tr\b", r"\1 trieu", norm)            # 2tr  -> 2 trieu
+    values: list[int] = []
+    for match in _PRICE_UNIT_RE.finditer(norm):
+        value = _value_to_vnd(match.group(1), match.group(2))
+        if value is not None:
+            values.append(value)
+    if not values:
+        return (None, None)
+    if had_range and len(values) >= 2:
+        return (min(values[0], values[1]), max(values[0], values[1]))
+    value = values[0]
+    if _has_hint(norm, _MIN_HINT) and not _has_hint(norm, _MAX_HINT):
+        return (value, None)
+    if _has_hint(norm, _MID_HINT):
+        return (int(value * 0.8), int(value * 1.2))
+    return (None, value)  # mặc định: khách nêu giá -> coi như trần (ngân sách tối đa)
+
+
+_SORT_DISCOUNT = ("giam gia sau", "giam sau", "giam nhieu", "giam manh", "giam soc",
+                  "khuyen mai nhat", "sale nhat", "sale sau", "uu dai nhat", "giam gia nhat", "deal hoi")
+_SORT_CHEAP = ("re nhat", "gia re nhat", "gia thap nhat", "thap nhat", "tiet kiem nhat",
+               "gia tot nhat", "re hon ca", "re nha")
+_SORT_PREMIUM = ("dat nhat", "cao cap nhat", "xin nhat", "cao nhat", "mac nhat", "dat tien nhat")
+
+
+def parse_sort_intent(text: str | None) -> str | None:
+    """Nhận ý định XẾP HẠNG: 'biggest_discount' | 'cheapest' | 'most_expensive' | None."""
+    norm = normalize_text(text)
+    if not norm:
+        return None
+    if any(p in norm for p in _SORT_DISCOUNT):
+        return "biggest_discount"
+    if any(p in norm for p in _SORT_CHEAP):
+        return "cheapest"
+    if any(p in norm for p in _SORT_PREMIUM):
+        return "most_expensive"
+    return None
+
+
+# Loại sản phẩm "rộng" cần hỏi rõ LOẠI CON trước khi gợi ý mẫu (vd quạt -> quạt gì).
+CATEGORY_SUBTYPES = {
+    "quat": {
+        "label": "quạt",
+        "examples": "quạt cầm tay, quạt cây/đứng, quạt trần, quạt để bàn hay quạt hơi nước",
+        "subtypes": (
+            "cam tay", "tich dien", "sac", "tran", "cay", "de ban", "treo tuong",
+            "hop", "lung", "hoi nuoc", "thong gio", "cong nghiep", "khong canh",
+            "mini", "phun suong", "quat dung",
+        ),
+    },
+}
+
+
+def detect_category(text: str | None) -> str | None:
+    """Trả về khoá category 'rộng' (vd 'quat') nếu nhận ra trong câu, ngược lại None."""
+    norm = normalize_text(text)
+    for phrases, canonical in PRODUCT_CATEGORY_PHRASES:
+        if any(_contains_phrase(norm, phrase) for phrase in phrases):
+            return canonical
+    return None
+
+
+def has_subtype(text: str | None, category: str) -> bool:
+    """Câu đã nêu LOẠI CON cụ thể cho category chưa? Category không trong map -> coi như đủ."""
+    info = CATEGORY_SUBTYPES.get(category)
+    if not info:
+        return True
+    norm = normalize_text(text)
+    return any(_contains_phrase(norm, subtype) for subtype in info["subtypes"])
 
 
 def format_vnd(value: int | float | str | None) -> str:
@@ -275,7 +387,13 @@ class ProductKB:
             "embeddingModel": "local-keyword-search-v1",
         }
 
-    def search(self, query: str, limit: int = 4) -> list[SearchHit]:
+    def search(
+        self,
+        query: str,
+        limit: int = 4,
+        min_price: int | None = None,
+        max_price: int | None = None,
+    ) -> list[SearchHit]:
         ordered_query_tokens = meaningful_query_tokens(query)
         query_token_set = set(ordered_query_tokens)
         query_text = " ".join(ordered_query_tokens)
@@ -311,6 +429,13 @@ class ProductKB:
                     score += 0.5
             if score <= 0:
                 continue
+            # Lọc theo ràng buộc GIÁ (ưu tiên giá sau giảm).
+            effective_price = product.finalPrice or product.price
+            if effective_price:
+                if max_price is not None and effective_price > max_price:
+                    continue
+                if min_price is not None and effective_price < min_price:
+                    continue
             if product.status == IN_STOCK_STATUS:
                 score += 0.25
             hits.append(SearchHit(product=product, score=score))

@@ -49,7 +49,7 @@ export const liveAiGateway: IAiGateway = {
       form.append('text', payload.message.text || '');
       form.append('conversationHistory', JSON.stringify(payload.conversationHistory));
       form.append('businessRules', JSON.stringify(payload.businessRules));
-      form.append('image', new Blob([image.buffer], { type: image.mimetype }), image.filename);
+      form.append('image', new Blob([image.buffer as any], { type: image.mimetype }), image.filename);
 
       const response = await client.post('/v1/chat/image', form, {
         headers: { 'Authorization': `Bearer ${env.AI_API_KEY}` },
