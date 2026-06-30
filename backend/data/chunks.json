@@ -1,16 +1,16 @@
 [
   {
-    "id": "GDU0019",
-    "text": "Máy rửa bát độc lập Bosch SMS4EVI14E Bosch Máy rửa bát độc lập nhập khẩu Đức cực kỳ êm ái.",
+    "id": "GDU0001",
+    "text": "Nồi cơm điện Cuckoo 6.3 lít CR-3521S/CR-3521/BKSTVNCV Cuckoo Nồi cơm điện Cuckoo 6.3 lít CR-3521S/CR-3521/BKSTVNCV tỏa nhiệt 4 chiều nấu cơm chín nhanh, dung tích 6.3 lít thoải mái nấu đủ cơm cho tối đa 15 người hay các quán ăn nhỏ.",
     "metadata": {
-      "productCode": "GDU0019",
-      "name": "Máy rửa bát độc lập Bosch SMS4EVI14E",
-      "brand": "Bosch",
-      "description": "Máy rửa bát độc lập nhập khẩu Đức cực kỳ êm ái.",
-      "price": 21500000,
-      "finalPrice": 19780000,
+      "productCode": "GDU0001",
+      "name": "Nồi cơm điện Cuckoo 6.3 lít CR-3521S/CR-3521/BKSTVNCV",
+      "brand": "Cuckoo",
+      "description": "Nồi cơm điện Cuckoo 6.3 lít CR-3521S/CR-3521/BKSTVNCV tỏa nhiệt 4 chiều nấu cơm chín nhanh, dung tích 6.3 lít thoải mái nấu đủ cơm cho tối đa 15 người hay các quán ăn nhỏ.",
+      "price": 4390000,
+      "finalPrice": 3863200,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0019.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -24,315 +24,21 @@
       "price": 2690000,
       "finalPrice": 2421000,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0002.jpeg"
+      "imageUrl": null
     }
   },
   {
     "id": "GDU0003",
-    "text": "Nồi cơm điện cao tần Toshiba 1.8 lít RC-18IX1PV Toshiba Nồi cơm điện cao tần IH giúp cơm chín đều, thơm ngon.",
+    "text": "Nồi cơm cao tần Toshiba RC-10IX1PV 1 lít Toshiba Nồi cơm cao tần Toshiba RC-10IX1PV 1 lít, đa chức năng nấu tự động, hẹn giờ 24 tiếng, lòng nồi chống dính, dễ sử dụng",
     "metadata": {
       "productCode": "GDU0003",
-      "name": "Nồi cơm điện cao tần Toshiba 1.8 lít RC-18IX1PV",
+      "name": "Nồi cơm cao tần Toshiba RC-10IX1PV 1 lít",
       "brand": "Toshiba",
-      "description": "Nồi cơm điện cao tần IH giúp cơm chín đều, thơm ngon.",
-      "price": 2990000,
-      "finalPrice": 2541500,
+      "description": "Nồi cơm cao tần Toshiba RC-10IX1PV 1 lít, đa chức năng nấu tự động, hẹn giờ 24 tiếng, lòng nồi chống dính, dễ sử dụng",
+      "price": 2490000,
+      "finalPrice": 2066700,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0003.jpeg"
-    }
-  },
-  {
-    "id": "GDU0007",
-    "text": "Nồi chiên không dầu Philips HD9252/90 Philips Công nghệ Rapid Air giảm 90% lượng chất béo.",
-    "metadata": {
-      "productCode": "GDU0007",
-      "name": "Nồi chiên không dầu Philips HD9252/90",
-      "brand": "Philips",
-      "description": "Công nghệ Rapid Air giảm 90% lượng chất béo.",
-      "price": 2590000,
-      "finalPrice": 2072000,
-      "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0007.jpeg"
-    }
-  },
-  {
-    "id": "GDU0006",
-    "text": "Nồi cơm điện công nghiệp Sato 07CN 5.4 lít Sato Nồi cơm điện công nghiệp Sato 07CN nấu tối đa 2.7kg gạo, lòng nồi hợp kim nhôm chống dính, sử dụng nút gạt với 2 chế độ: Nấu cơm và giữ ấm.",
-    "metadata": {
-      "productCode": "GDU0006",
-      "name": "Nồi cơm điện công nghiệp Sato 07CN 5.4 lít",
-      "brand": "Sato",
-      "description": "Nồi cơm điện công nghiệp Sato 07CN nấu tối đa 2.7kg gạo, lòng nồi hợp kim nhôm chống dính, sử dụng nút gạt với 2 chế độ: Nấu cơm và giữ ấm.",
-      "price": 1790000,
-      "finalPrice": 1306700,
-      "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0006.jpeg"
-    }
-  },
-  {
-    "id": "GDU0008",
-    "text": "Máy xay sinh tố Philips HR2221 (HR2221/00) Philips Máy xay sinh tố Philips HR2221 hoạt động với công suất mạnh mẽ lên tới 700W giúp xay nhuyễn mịn nhiều loại thực phẩm một cách nhanh chóng.",
-    "metadata": {
-      "productCode": "GDU0008",
-      "name": "Máy xay sinh tố Philips HR2221 (HR2221/00)",
-      "brand": "Philips",
-      "description": "Máy xay sinh tố Philips HR2221 hoạt động với công suất mạnh mẽ lên tới 700W giúp xay nhuyễn mịn nhiều loại thực phẩm một cách nhanh chóng.",
-      "price": 999000,
-      "finalPrice": 689310,
-      "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0008.jpeg"
-    }
-  },
-  {
-    "id": "GDU0009",
-    "text": "Máy ép nhanh Promix FJ-01 1000W Promix Máy ép nhanh Promix FJ-01 1000W có công suất lên đến 1.000W cho bạn những ly nước ép chất lượng trong thời gian ngắn nhất.",
-    "metadata": {
-      "productCode": "GDU0009",
-      "name": "Máy ép nhanh Promix FJ-01 1000W",
-      "brand": "Promix",
-      "description": "Máy ép nhanh Promix FJ-01 1000W có công suất lên đến 1.000W cho bạn những ly nước ép chất lượng trong thời gian ngắn nhất.",
-      "price": 2390000,
-      "finalPrice": 1792500,
-      "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0009.jpeg"
-    }
-  },
-  {
-    "id": "GDU0010",
-    "text": "Cối xay Uniblend UB-712 (CX-34) Uniblend Cối xay Uniblend UB-712 (CX-34) dùng cho máy xay sinh tố công nghiệp chống ồn Uniblend UB-712, làm từ nhựa Copolyester Tritan không chứa BPA rất an toàn.",
-    "metadata": {
-      "productCode": "GDU0010",
-      "name": "Cối xay Uniblend UB-712 (CX-34)",
-      "brand": "Uniblend",
-      "description": "Cối xay Uniblend UB-712 (CX-34) dùng cho máy xay sinh tố công nghiệp chống ồn Uniblend UB-712, làm từ nhựa Copolyester Tritan không chứa BPA rất an toàn.",
-      "price": 1190000,
-      "finalPrice": 940100,
-      "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0010.jpeg"
-    }
-  },
-  {
-    "id": "GDU0005",
-    "text": "Nồi cơm điện Toshiba nắp gài 1 lít RC-10JFM(H)VN Toshiba Nồi cơm điện Toshiba nắp gài 1 lít RC-10JFM(H)VN có khả năng giữ ấm cho cơm suốt 12 tiếng, mang đến cho gia đình bạn những bữa cơm dẻo ngon suốt cả ngày.",
-    "metadata": {
-      "productCode": "GDU0005",
-      "name": "Nồi cơm điện Toshiba nắp gài 1 lít RC-10JFM(H)VN",
-      "brand": "Toshiba",
-      "description": "Nồi cơm điện Toshiba nắp gài 1 lít RC-10JFM(H)VN có khả năng giữ ấm cho cơm suốt 12 tiếng, mang đến cho gia đình bạn những bữa cơm dẻo ngon suốt cả ngày.",
-      "price": 590000,
-      "finalPrice": 590000,
-      "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0005.jpeg"
-    }
-  },
-  {
-    "id": "GDU0014",
-    "text": "Lò vi sóng Toshiba MW3-MG25PE(BK) 25 lít Toshiba Lò vi sóng Toshiba MW3-MG25PE(BK) với dung tích lớn 25L, công suất mạnh mẽ 800W/1000W và tính năng rã đông thông minh, phù hợp với mọi gia đình hiện đại.",
-    "metadata": {
-      "productCode": "GDU0014",
-      "name": "Lò vi sóng Toshiba MW3-MG25PE(BK) 25 lít",
-      "brand": "Toshiba",
-      "description": "Lò vi sóng Toshiba MW3-MG25PE(BK) với dung tích lớn 25L, công suất mạnh mẽ 800W/1000W và tính năng rã đông thông minh, phù hợp với mọi gia đình hiện đại.",
-      "price": 2100000,
-      "finalPrice": 1764000,
-      "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0014.jpeg"
-    }
-  },
-  {
-    "id": "GDU0015",
-    "text": "Lò vi sóng Electrolux EMM23K22B 23 lít Electrolux Lò vi sóng Electrolux EMM23K22B có chức năng nấu, rã đông, hâm nóng, hẹn giờ, núm vặn cơ dễ sử dụng. Công suất 800W, dễ sử dụng",
-    "metadata": {
-      "productCode": "GDU0015",
-      "name": "Lò vi sóng Electrolux EMM23K22B 23 lít",
-      "brand": "Electrolux",
-      "description": "Lò vi sóng Electrolux EMM23K22B có chức năng nấu, rã đông, hâm nóng, hẹn giờ, núm vặn cơ dễ sử dụng. Công suất 800W, dễ sử dụng",
-      "price": 2190000,
-      "finalPrice": 1598700,
-      "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0015.jpeg"
-    }
-  },
-  {
-    "id": "GDU0016",
-    "text": "Lò vi sóng có nướng Toshiba 20 lít MM2-MG20PE(BM)VN Toshiba Toshiba MM2-MG20PE(BM)VN là lựa chọn lý tưởng cho những ai cần một chiếc lò vi sóng đa năng, kết hợp tính năng vi sóng và nướng, dễ dàng vệ sinh và sử dụng.",
-    "metadata": {
-      "productCode": "GDU0016",
-      "name": "Lò vi sóng có nướng Toshiba 20 lít MM2-MG20PE(BM)VN",
-      "brand": "Toshiba",
-      "description": "Toshiba MM2-MG20PE(BM)VN là lựa chọn lý tưởng cho những ai cần một chiếc lò vi sóng đa năng, kết hợp tính năng vi sóng và nướng, dễ dàng vệ sinh và sử dụng.",
-      "price": 2090000,
-      "finalPrice": 1504800,
-      "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0016.jpeg"
-    }
-  },
-  {
-    "id": "GDU0017",
-    "text": "Lò vi sóng có nướng Sharp R-G322VN-S Sharp Lò vi sóng có nướng Sharp R G322VN S là một trong những lò vi sóng được tin dùng hiện nay. Sản phẩm có thiết kế hiện đại, nhiều tiện ích sẽ đem tới cho bạn sự hài lòng.",
-    "metadata": {
-      "productCode": "GDU0017",
-      "name": "Lò vi sóng có nướng Sharp R-G322VN-S",
-      "brand": "Sharp",
-      "description": "Lò vi sóng có nướng Sharp R G322VN S là một trong những lò vi sóng được tin dùng hiện nay. Sản phẩm có thiết kế hiện đại, nhiều tiện ích sẽ đem tới cho bạn sự hài lòng.",
-      "price": 2190000,
-      "finalPrice": 1708200,
-      "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0017.jpeg"
-    }
-  },
-  {
-    "id": "GDU0012",
-    "text": "Máy ép trái cây Panasonic MJ-CB600SRA Panasonic Máy ép trái cây Panasonic MJ-CB600SRA có 2 tốc độ ép cùng công suất 1000W giúp ép được cả trái cây cứng như cà rốt, ổi, táo...",
-    "metadata": {
-      "productCode": "GDU0012",
-      "name": "Máy ép trái cây Panasonic MJ-CB600SRA",
-      "brand": "Panasonic",
-      "description": "Máy ép trái cây Panasonic MJ-CB600SRA có 2 tốc độ ép cùng công suất 1000W giúp ép được cả trái cây cứng như cà rốt, ổi, táo...",
-      "price": 3190000,
-      "finalPrice": 2552000,
-      "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0012.jpeg"
-    }
-  },
-  {
-    "id": "GDU0021",
-    "text": "Máy hút bụi gia dụng 3 chức năng Stanley SL19301-4BA (15 Lít) Stanley Stanley SL19301-4BA là máy hút bụi gia dụng 3 trong 1, công suất mạnh mẽ, dung tích 15 lít, bền bỉ và đa năng, lý tưởng cho mọi nhu cầu dọn dẹp trong gia đình.",
-    "metadata": {
-      "productCode": "GDU0021",
-      "name": "Máy hút bụi gia dụng 3 chức năng Stanley SL19301-4BA (15 Lít)",
-      "brand": "Stanley",
-      "description": "Stanley SL19301-4BA là máy hút bụi gia dụng 3 trong 1, công suất mạnh mẽ, dung tích 15 lít, bền bỉ và đa năng, lý tưởng cho mọi nhu cầu dọn dẹp trong gia đình.",
-      "price": 1690000,
-      "finalPrice": 1436500,
-      "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0021.jpeg"
-    }
-  },
-  {
-    "id": "GDU0022",
-    "text": "Máy hút bụi cầm tay Karcher VCH 2 (1.198-400.0) Karcher Máy hút bụi Karcher VCH 2 thiết kế nhỏ gọn, sử dụng pin sạc, thời gian hoạt động 11 phút, hệ thống lọc 2 cấp với bộ lọc HEPA, độ ồn thấp.",
-    "metadata": {
-      "productCode": "GDU0022",
-      "name": "Máy hút bụi cầm tay Karcher VCH 2 (1.198-400.0)",
-      "brand": "Karcher",
-      "description": "Máy hút bụi Karcher VCH 2 thiết kế nhỏ gọn, sử dụng pin sạc, thời gian hoạt động 11 phút, hệ thống lọc 2 cấp với bộ lọc HEPA, độ ồn thấp.",
-      "price": 1050000,
-      "finalPrice": 882000,
-      "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0022.jpeg"
-    }
-  },
-  {
-    "id": "GDU0023",
-    "text": "Máy hút bụi khô và ướt Bosch GAS 15 - 06019E50K0 Bosch Máy hút bụi khô và ướt Bosch GAS 15 là máy hút bụi công nghiệp, với công suất hoạt động mạnh mẽ giúp công việc đạt hiệu quả cao.",
-    "metadata": {
-      "productCode": "GDU0023",
-      "name": "Máy hút bụi khô và ướt Bosch GAS 15 - 06019E50K0",
-      "brand": "Bosch",
-      "description": "Máy hút bụi khô và ướt Bosch GAS 15 là máy hút bụi công nghiệp, với công suất hoạt động mạnh mẽ giúp công việc đạt hiệu quả cao.",
-      "price": 3300000,
-      "finalPrice": 2739000,
-      "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0023.jpeg"
-    }
-  },
-  {
-    "id": "GDU0024",
-    "text": "Máy hút bụi khô và ướt đa năng Fujihome VC12N FujiHome Máy hút bụi khô và ướt đa năng Fujihome VC12N với công suất 1.000W, lực hút 18 KPa cùng dung tích 12 lít đã mang đến giải pháp vệ sinh linh hoạt, tiện lợi.",
-    "metadata": {
-      "productCode": "GDU0024",
-      "name": "Máy hút bụi khô và ướt đa năng Fujihome VC12N",
-      "brand": "FujiHome",
-      "description": "Máy hút bụi khô và ướt đa năng Fujihome VC12N với công suất 1.000W, lực hút 18 KPa cùng dung tích 12 lít đã mang đến giải pháp vệ sinh linh hoạt, tiện lợi.",
-      "price": 990000,
-      "finalPrice": 623700,
-      "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0024.jpeg"
-    }
-  },
-  {
-    "id": "GDU0020",
-    "text": "Máy hút bụi không dây Mocato Yuka A8 Mocato Máy hút bụi không dây Mocato Yuka thiết kế ấn tượng dễ thay đổi kiểu dáng, khả năng hút mạnh mẽ, thời gian sử dụng lâu dài, phù hợp với mọi gia đình.",
-    "metadata": {
-      "productCode": "GDU0020",
-      "name": "Máy hút bụi không dây Mocato Yuka A8",
-      "brand": "Mocato",
-      "description": "Máy hút bụi không dây Mocato Yuka thiết kế ấn tượng dễ thay đổi kiểu dáng, khả năng hút mạnh mẽ, thời gian sử dụng lâu dài, phù hợp với mọi gia đình.",
-      "price": 2450000,
-      "finalPrice": 2450000,
-      "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0020.jpeg"
-    }
-  },
-  {
-    "id": "GDU0027",
-    "text": "Quạt đứng Toshiba F-LSA10VN Toshiba Quạt đứng Toshiba F-LSA10VN có đường kính lồng quạt là 45cm, động cơ bạc thau, có chức năng hẹn giờ tắt với 3 mức gió để làm mát.",
-    "metadata": {
-      "productCode": "GDU0027",
-      "name": "Quạt đứng Toshiba F-LSA10VN",
-      "brand": "Toshiba",
-      "description": "Quạt đứng Toshiba F-LSA10VN có đường kính lồng quạt là 45cm, động cơ bạc thau, có chức năng hẹn giờ tắt với 3 mức gió để làm mát.",
-      "price": 950000,
-      "finalPrice": 750500,
-      "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0027.jpeg"
-    }
-  },
-  {
-    "id": "GDU0028",
-    "text": "Quạt hút gió âm tường Senko H200 Senko Quạt hút gió âm tường SenKo H200 2 chiều, lắp đặt đơn giản, dễ sử dụng, đảm bảo lưu thông không khí cho gian bếp hay tại vị trí nào lắp đặt.",
-    "metadata": {
-      "productCode": "GDU0028",
-      "name": "Quạt hút gió âm tường Senko H200",
-      "brand": "Senko",
-      "description": "Quạt hút gió âm tường SenKo H200 2 chiều, lắp đặt đơn giản, dễ sử dụng, đảm bảo lưu thông không khí cho gian bếp hay tại vị trí nào lắp đặt.",
-      "price": 390000,
-      "finalPrice": 257400,
-      "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0028.jpeg"
-    }
-  },
-  {
-    "id": "GDU0029",
-    "text": "Quạt đứng Sunhouse SHD7346 (8 cánh, có điều khiển từ xa) Sunhouse Quạt đứng Sunhouse SHD7346 có công suất mạnh mẽ, động cơ đồng bền bỉ, lưu lượng gió cao, với chế độ gió thông minh, điều khiển từ xa hiện đại.",
-    "metadata": {
-      "productCode": "GDU0029",
-      "name": "Quạt đứng Sunhouse SHD7346 (8 cánh, có điều khiển từ xa)",
-      "brand": "Sunhouse",
-      "description": "Quạt đứng Sunhouse SHD7346 có công suất mạnh mẽ, động cơ đồng bền bỉ, lưu lượng gió cao, với chế độ gió thông minh, điều khiển từ xa hiện đại.",
-      "price": 920000,
-      "finalPrice": 708400,
-      "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0029.jpeg"
-    }
-  },
-  {
-    "id": "GDU0030",
-    "text": "Quạt treo tường Vinawind 400X-HĐ (có điều khiển) Vinawind Quạt treo tường Vinawind 400X-HĐ hoạt động với 3 tốc độ, có thể chuyển hướng, chế độ gió thoảng, hẹn giờ tắt bằng tay hoặc ấn nút điều khiển.",
-    "metadata": {
-      "productCode": "GDU0030",
-      "name": "Quạt treo tường Vinawind 400X-HĐ (có điều khiển)",
-      "brand": "Vinawind",
-      "description": "Quạt treo tường Vinawind 400X-HĐ hoạt động với 3 tốc độ, có thể chuyển hướng, chế độ gió thoảng, hẹn giờ tắt bằng tay hoặc ấn nút điều khiển.",
-      "price": 599000,
-      "finalPrice": 515140,
-      "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0030.jpeg"
-    }
-  },
-  {
-    "id": "GDU0026",
-    "text": "Quạt treo tường Senko TC1626 (47W) Senko Quạt treo tường Senko TC1626-B400 có công suất 47W, 3 cánh, lựa chọn với 3 tốc độ gió. Senko TC1626-B400 điều khiển bằng dây giật tay.",
-    "metadata": {
-      "productCode": "GDU0026",
-      "name": "Quạt treo tường Senko TC1626 (47W)",
-      "brand": "Senko",
-      "description": "Quạt treo tường Senko TC1626-B400 có công suất 47W, 3 cánh, lựa chọn với 3 tốc độ gió. Senko TC1626-B400 điều khiển bằng dây giật tay.",
-      "price": 419000,
-      "finalPrice": 360340,
-      "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0026.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -346,7 +52,91 @@
       "price": 729000,
       "finalPrice": 590490,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0004.jpeg"
+      "imageUrl": null
+    }
+  },
+  {
+    "id": "GDU0005",
+    "text": "Nồi cơm điện Toshiba nắp gài 1 lít RC-10JFM(H)VN Toshiba Nồi cơm điện Toshiba nắp gài 1 lít RC-10JFM(H)VN có khả năng giữ ấm cho cơm suốt 12 tiếng, mang đến cho gia đình bạn những bữa cơm dẻo ngon suốt cả ngày.",
+    "metadata": {
+      "productCode": "GDU0005",
+      "name": "Nồi cơm điện Toshiba nắp gài 1 lít RC-10JFM(H)VN",
+      "brand": "Toshiba",
+      "description": "Nồi cơm điện Toshiba nắp gài 1 lít RC-10JFM(H)VN có khả năng giữ ấm cho cơm suốt 12 tiếng, mang đến cho gia đình bạn những bữa cơm dẻo ngon suốt cả ngày.",
+      "price": 590000,
+      "finalPrice": 590000,
+      "status": "Còn hàng",
+      "imageUrl": null
+    }
+  },
+  {
+    "id": "GDU0006",
+    "text": "Nồi cơm điện công nghiệp Sato 07CN 5.4 lít Sato Nồi cơm điện công nghiệp Sato 07CN nấu tối đa 2.7kg gạo, lòng nồi hợp kim nhôm chống dính, sử dụng nút gạt với 2 chế độ: Nấu cơm và giữ ấm.",
+    "metadata": {
+      "productCode": "GDU0006",
+      "name": "Nồi cơm điện công nghiệp Sato 07CN 5.4 lít",
+      "brand": "Sato",
+      "description": "Nồi cơm điện công nghiệp Sato 07CN nấu tối đa 2.7kg gạo, lòng nồi hợp kim nhôm chống dính, sử dụng nút gạt với 2 chế độ: Nấu cơm và giữ ấm.",
+      "price": 1790000,
+      "finalPrice": 1306700,
+      "status": "Còn hàng",
+      "imageUrl": null
+    }
+  },
+  {
+    "id": "GDU0007",
+    "text": "Máy xay sinh tố cầm tay Philips HR2531 Philips Máy xay sinh tố cầm tay Philips HR2531 chỉ có 1 tốc độ duy nhất, hoạt động với công suất 650W giúp xay nhuyễn thực phẩm 1 cách nhanh chóng.",
+    "metadata": {
+      "productCode": "GDU0007",
+      "name": "Máy xay sinh tố cầm tay Philips HR2531",
+      "brand": "Philips",
+      "description": "Máy xay sinh tố cầm tay Philips HR2531 chỉ có 1 tốc độ duy nhất, hoạt động với công suất 650W giúp xay nhuyễn thực phẩm 1 cách nhanh chóng.",
+      "price": 680000,
+      "finalPrice": 516800,
+      "status": "Còn hàng",
+      "imageUrl": null
+    }
+  },
+  {
+    "id": "GDU0008",
+    "text": "Máy xay sinh tố Philips HR2221 (HR2221/00) Philips Máy xay sinh tố Philips HR2221 hoạt động với công suất mạnh mẽ lên tới 700W giúp xay nhuyễn mịn nhiều loại thực phẩm một cách nhanh chóng.",
+    "metadata": {
+      "productCode": "GDU0008",
+      "name": "Máy xay sinh tố Philips HR2221 (HR2221/00)",
+      "brand": "Philips",
+      "description": "Máy xay sinh tố Philips HR2221 hoạt động với công suất mạnh mẽ lên tới 700W giúp xay nhuyễn mịn nhiều loại thực phẩm một cách nhanh chóng.",
+      "price": 999000,
+      "finalPrice": 689310,
+      "status": "Còn hàng",
+      "imageUrl": null
+    }
+  },
+  {
+    "id": "GDU0009",
+    "text": "Máy ép nhanh Promix FJ-01 1000W Promix Máy ép nhanh Promix FJ-01 1000W có công suất lên đến 1.000W cho bạn những ly nước ép chất lượng trong thời gian ngắn nhất.",
+    "metadata": {
+      "productCode": "GDU0009",
+      "name": "Máy ép nhanh Promix FJ-01 1000W",
+      "brand": "Promix",
+      "description": "Máy ép nhanh Promix FJ-01 1000W có công suất lên đến 1.000W cho bạn những ly nước ép chất lượng trong thời gian ngắn nhất.",
+      "price": 2390000,
+      "finalPrice": 1792500,
+      "status": "Còn hàng",
+      "imageUrl": null
+    }
+  },
+  {
+    "id": "GDU0010",
+    "text": "Cối xay Uniblend UB-712 (CX-34) Uniblend Cối xay Uniblend UB-712 (CX-34) dùng cho máy xay sinh tố công nghiệp chống ồn Uniblend UB-712, làm từ nhựa Copolyester Tritan không chứa BPA rất an toàn.",
+    "metadata": {
+      "productCode": "GDU0010",
+      "name": "Cối xay Uniblend UB-712 (CX-34)",
+      "brand": "Uniblend",
+      "description": "Cối xay Uniblend UB-712 (CX-34) dùng cho máy xay sinh tố công nghiệp chống ồn Uniblend UB-712, làm từ nhựa Copolyester Tritan không chứa BPA rất an toàn.",
+      "price": 1190000,
+      "finalPrice": 940100,
+      "status": "Còn hàng",
+      "imageUrl": null
     }
   },
   {
@@ -360,7 +150,91 @@
       "price": 790000,
       "finalPrice": 632000,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0011.jpeg"
+      "imageUrl": null
+    }
+  },
+  {
+    "id": "GDU0012",
+    "text": "Máy ép trái cây Panasonic MJ-CB600SRA Panasonic Máy ép trái cây Panasonic MJ-CB600SRA có 2 tốc độ ép cùng công suất 1000W giúp ép được cả trái cây cứng như cà rốt, ổi, táo...",
+    "metadata": {
+      "productCode": "GDU0012",
+      "name": "Máy ép trái cây Panasonic MJ-CB600SRA",
+      "brand": "Panasonic",
+      "description": "Máy ép trái cây Panasonic MJ-CB600SRA có 2 tốc độ ép cùng công suất 1000W giúp ép được cả trái cây cứng như cà rốt, ổi, táo...",
+      "price": 3190000,
+      "finalPrice": 2552000,
+      "status": "Còn hàng",
+      "imageUrl": null
+    }
+  },
+  {
+    "id": "GDU0013",
+    "text": "Lò vi sóng LG 20 lít MS2032GAS màu đen LG Lò vi sóng LG MS2032GAS mang thiết kế sang trọng cùng dung tích 20 lít, tích hợp bảng điều khiển cảm ứng tiện lợi và đèn LED bên trong, giúp dễ dàng quan sát.",
+    "metadata": {
+      "productCode": "GDU0013",
+      "name": "Lò vi sóng LG 20 lít MS2032GAS màu đen",
+      "brand": "LG",
+      "description": "Lò vi sóng LG MS2032GAS mang thiết kế sang trọng cùng dung tích 20 lít, tích hợp bảng điều khiển cảm ứng tiện lợi và đèn LED bên trong, giúp dễ dàng quan sát.",
+      "price": 2390000,
+      "finalPrice": 2055400,
+      "status": "Còn hàng",
+      "imageUrl": null
+    }
+  },
+  {
+    "id": "GDU0014",
+    "text": "Lò vi sóng Toshiba MW3-MG25PE(BK) 25 lít Toshiba Lò vi sóng Toshiba MW3-MG25PE(BK) với dung tích lớn 25L, công suất mạnh mẽ 800W/1000W và tính năng rã đông thông minh, phù hợp với mọi gia đình hiện đại.",
+    "metadata": {
+      "productCode": "GDU0014",
+      "name": "Lò vi sóng Toshiba MW3-MG25PE(BK) 25 lít",
+      "brand": "Toshiba",
+      "description": "Lò vi sóng Toshiba MW3-MG25PE(BK) với dung tích lớn 25L, công suất mạnh mẽ 800W/1000W và tính năng rã đông thông minh, phù hợp với mọi gia đình hiện đại.",
+      "price": 2100000,
+      "finalPrice": 1764000,
+      "status": "Còn hàng",
+      "imageUrl": null
+    }
+  },
+  {
+    "id": "GDU0015",
+    "text": "Lò vi sóng Electrolux EMM23K22B 23 lít Electrolux Lò vi sóng Electrolux EMM23K22B có chức năng nấu, rã đông, hâm nóng, hẹn giờ, núm vặn cơ dễ sử dụng. Công suất 800W, dễ sử dụng",
+    "metadata": {
+      "productCode": "GDU0015",
+      "name": "Lò vi sóng Electrolux EMM23K22B 23 lít",
+      "brand": "Electrolux",
+      "description": "Lò vi sóng Electrolux EMM23K22B có chức năng nấu, rã đông, hâm nóng, hẹn giờ, núm vặn cơ dễ sử dụng. Công suất 800W, dễ sử dụng",
+      "price": 2190000,
+      "finalPrice": 1598700,
+      "status": "Còn hàng",
+      "imageUrl": null
+    }
+  },
+  {
+    "id": "GDU0016",
+    "text": "Lò vi sóng có nướng Toshiba 20 lít MM2-MG20PE(BM)VN Toshiba Toshiba MM2-MG20PE(BM)VN là lựa chọn lý tưởng cho những ai cần một chiếc lò vi sóng đa năng, kết hợp tính năng vi sóng và nướng, dễ dàng vệ sinh và sử dụng.",
+    "metadata": {
+      "productCode": "GDU0016",
+      "name": "Lò vi sóng có nướng Toshiba 20 lít MM2-MG20PE(BM)VN",
+      "brand": "Toshiba",
+      "description": "Toshiba MM2-MG20PE(BM)VN là lựa chọn lý tưởng cho những ai cần một chiếc lò vi sóng đa năng, kết hợp tính năng vi sóng và nướng, dễ dàng vệ sinh và sử dụng.",
+      "price": 2090000,
+      "finalPrice": 1504800,
+      "status": "Còn hàng",
+      "imageUrl": null
+    }
+  },
+  {
+    "id": "GDU0017",
+    "text": "Lò vi sóng có nướng Sharp R-G322VN-S Sharp Lò vi sóng có nướng Sharp R G322VN S là một trong những lò vi sóng được tin dùng hiện nay. Sản phẩm có thiết kế hiện đại, nhiều tiện ích sẽ đem tới cho bạn sự hài lòng.",
+    "metadata": {
+      "productCode": "GDU0017",
+      "name": "Lò vi sóng có nướng Sharp R-G322VN-S",
+      "brand": "Sharp",
+      "description": "Lò vi sóng có nướng Sharp R G322VN S là một trong những lò vi sóng được tin dùng hiện nay. Sản phẩm có thiết kế hiện đại, nhiều tiện ích sẽ đem tới cho bạn sự hài lòng.",
+      "price": 2190000,
+      "finalPrice": 1708200,
+      "status": "Còn hàng",
+      "imageUrl": null
     }
   },
   {
@@ -374,7 +248,91 @@
       "price": 3990000,
       "finalPrice": 3231900,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0018.jpeg"
+      "imageUrl": null
+    }
+  },
+  {
+    "id": "GDU0019",
+    "text": "Máy hút bụi cầm tay Bosch BHN16L Bosch Máy hút bụi cầm tay Bosch BHN16L với thiết kế nhẹ gọn, hiệu suất mạnh mẽ và pin Lithium bền bỉ, giúp cho công việc dọn dẹp trở nên dễ dàng và thuận tiện hơn.",
+    "metadata": {
+      "productCode": "GDU0019",
+      "name": "Máy hút bụi cầm tay Bosch BHN16L",
+      "brand": "Bosch",
+      "description": "Máy hút bụi cầm tay Bosch BHN16L với thiết kế nhẹ gọn, hiệu suất mạnh mẽ và pin Lithium bền bỉ, giúp cho công việc dọn dẹp trở nên dễ dàng và thuận tiện hơn.",
+      "price": 1990000,
+      "finalPrice": 1154200,
+      "status": "Còn hàng",
+      "imageUrl": null
+    }
+  },
+  {
+    "id": "GDU0020",
+    "text": "Máy hút bụi không dây Mocato Yuka A8 Mocato Máy hút bụi không dây Mocato Yuka thiết kế ấn tượng dễ thay đổi kiểu dáng, khả năng hút mạnh mẽ, thời gian sử dụng lâu dài, phù hợp với mọi gia đình.",
+    "metadata": {
+      "productCode": "GDU0020",
+      "name": "Máy hút bụi không dây Mocato Yuka A8",
+      "brand": "Mocato",
+      "description": "Máy hút bụi không dây Mocato Yuka thiết kế ấn tượng dễ thay đổi kiểu dáng, khả năng hút mạnh mẽ, thời gian sử dụng lâu dài, phù hợp với mọi gia đình.",
+      "price": 2450000,
+      "finalPrice": 2450000,
+      "status": "Còn hàng",
+      "imageUrl": null
+    }
+  },
+  {
+    "id": "GDU0021",
+    "text": "Máy hút bụi gia dụng 3 chức năng Stanley SL19301-4BA (15 Lít) Stanley Stanley SL19301-4BA là máy hút bụi gia dụng 3 trong 1, công suất mạnh mẽ, dung tích 15 lít, bền bỉ và đa năng, lý tưởng cho mọi nhu cầu dọn dẹp trong gia đình.",
+    "metadata": {
+      "productCode": "GDU0021",
+      "name": "Máy hút bụi gia dụng 3 chức năng Stanley SL19301-4BA (15 Lít)",
+      "brand": "Stanley",
+      "description": "Stanley SL19301-4BA là máy hút bụi gia dụng 3 trong 1, công suất mạnh mẽ, dung tích 15 lít, bền bỉ và đa năng, lý tưởng cho mọi nhu cầu dọn dẹp trong gia đình.",
+      "price": 1690000,
+      "finalPrice": 1436500,
+      "status": "Còn hàng",
+      "imageUrl": null
+    }
+  },
+  {
+    "id": "GDU0022",
+    "text": "Máy hút bụi cầm tay Karcher VCH 2 (1.198-400.0) Karcher Máy hút bụi Karcher VCH 2 thiết kế nhỏ gọn, sử dụng pin sạc, thời gian hoạt động 11 phút, hệ thống lọc 2 cấp với bộ lọc HEPA, độ ồn thấp.",
+    "metadata": {
+      "productCode": "GDU0022",
+      "name": "Máy hút bụi cầm tay Karcher VCH 2 (1.198-400.0)",
+      "brand": "Karcher",
+      "description": "Máy hút bụi Karcher VCH 2 thiết kế nhỏ gọn, sử dụng pin sạc, thời gian hoạt động 11 phút, hệ thống lọc 2 cấp với bộ lọc HEPA, độ ồn thấp.",
+      "price": 1050000,
+      "finalPrice": 882000,
+      "status": "Còn hàng",
+      "imageUrl": null
+    }
+  },
+  {
+    "id": "GDU0023",
+    "text": "Máy hút bụi khô và ướt Bosch GAS 15 - 06019E50K0 Bosch Máy hút bụi khô và ướt Bosch GAS 15 là máy hút bụi công nghiệp, với công suất hoạt động mạnh mẽ giúp công việc đạt hiệu quả cao.",
+    "metadata": {
+      "productCode": "GDU0023",
+      "name": "Máy hút bụi khô và ướt Bosch GAS 15 - 06019E50K0",
+      "brand": "Bosch",
+      "description": "Máy hút bụi khô và ướt Bosch GAS 15 là máy hút bụi công nghiệp, với công suất hoạt động mạnh mẽ giúp công việc đạt hiệu quả cao.",
+      "price": 3300000,
+      "finalPrice": 2739000,
+      "status": "Còn hàng",
+      "imageUrl": null
+    }
+  },
+  {
+    "id": "GDU0024",
+    "text": "Máy hút bụi khô và ướt đa năng Fujihome VC12N FujiHome Máy hút bụi khô và ướt đa năng Fujihome VC12N với công suất 1.000W, lực hút 18 KPa cùng dung tích 12 lít đã mang đến giải pháp vệ sinh linh hoạt, tiện lợi.",
+    "metadata": {
+      "productCode": "GDU0024",
+      "name": "Máy hút bụi khô và ướt đa năng Fujihome VC12N",
+      "brand": "FujiHome",
+      "description": "Máy hút bụi khô và ướt đa năng Fujihome VC12N với công suất 1.000W, lực hút 18 KPa cùng dung tích 12 lít đã mang đến giải pháp vệ sinh linh hoạt, tiện lợi.",
+      "price": 990000,
+      "finalPrice": 623700,
+      "status": "Còn hàng",
+      "imageUrl": null
     }
   },
   {
@@ -388,7 +346,77 @@
       "price": 2090000,
       "finalPrice": 1755600,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0025.jpeg"
+      "imageUrl": null
+    }
+  },
+  {
+    "id": "GDU0026",
+    "text": "Quạt treo tường Senko TC1626 (47W) Senko Quạt treo tường Senko TC1626-B400 có công suất 47W, 3 cánh, lựa chọn với 3 tốc độ gió. Senko TC1626-B400 điều khiển bằng dây giật tay.",
+    "metadata": {
+      "productCode": "GDU0026",
+      "name": "Quạt treo tường Senko TC1626 (47W)",
+      "brand": "Senko",
+      "description": "Quạt treo tường Senko TC1626-B400 có công suất 47W, 3 cánh, lựa chọn với 3 tốc độ gió. Senko TC1626-B400 điều khiển bằng dây giật tay.",
+      "price": 419000,
+      "finalPrice": 360340,
+      "status": "Còn hàng",
+      "imageUrl": null
+    }
+  },
+  {
+    "id": "GDU0027",
+    "text": "Quạt đứng Toshiba F-LSA10VN Toshiba Quạt đứng Toshiba F-LSA10VN có đường kính lồng quạt là 45cm, động cơ bạc thau, có chức năng hẹn giờ tắt với 3 mức gió để làm mát.",
+    "metadata": {
+      "productCode": "GDU0027",
+      "name": "Quạt đứng Toshiba F-LSA10VN",
+      "brand": "Toshiba",
+      "description": "Quạt đứng Toshiba F-LSA10VN có đường kính lồng quạt là 45cm, động cơ bạc thau, có chức năng hẹn giờ tắt với 3 mức gió để làm mát.",
+      "price": 950000,
+      "finalPrice": 750500,
+      "status": "Còn hàng",
+      "imageUrl": null
+    }
+  },
+  {
+    "id": "GDU0028",
+    "text": "Quạt hút gió âm tường Senko H200 Senko Quạt hút gió âm tường SenKo H200 2 chiều, lắp đặt đơn giản, dễ sử dụng, đảm bảo lưu thông không khí cho gian bếp hay tại vị trí nào lắp đặt.",
+    "metadata": {
+      "productCode": "GDU0028",
+      "name": "Quạt hút gió âm tường Senko H200",
+      "brand": "Senko",
+      "description": "Quạt hút gió âm tường SenKo H200 2 chiều, lắp đặt đơn giản, dễ sử dụng, đảm bảo lưu thông không khí cho gian bếp hay tại vị trí nào lắp đặt.",
+      "price": 390000,
+      "finalPrice": 257400,
+      "status": "Còn hàng",
+      "imageUrl": null
+    }
+  },
+  {
+    "id": "GDU0029",
+    "text": "Quạt đứng Sunhouse SHD7346 (8 cánh, có điều khiển từ xa) Sunhouse Quạt đứng Sunhouse SHD7346 có công suất mạnh mẽ, động cơ đồng bền bỉ, lưu lượng gió cao, với chế độ gió thông minh, điều khiển từ xa hiện đại.",
+    "metadata": {
+      "productCode": "GDU0029",
+      "name": "Quạt đứng Sunhouse SHD7346 (8 cánh, có điều khiển từ xa)",
+      "brand": "Sunhouse",
+      "description": "Quạt đứng Sunhouse SHD7346 có công suất mạnh mẽ, động cơ đồng bền bỉ, lưu lượng gió cao, với chế độ gió thông minh, điều khiển từ xa hiện đại.",
+      "price": 920000,
+      "finalPrice": 708400,
+      "status": "Còn hàng",
+      "imageUrl": null
+    }
+  },
+  {
+    "id": "GDU0030",
+    "text": "Quạt treo tường Vinawind 400X-HĐ (có điều khiển) Vinawind Quạt treo tường Vinawind 400X-HĐ hoạt động với 3 tốc độ, có thể chuyển hướng, chế độ gió thoảng, hẹn giờ tắt bằng tay hoặc ấn nút điều khiển.",
+    "metadata": {
+      "productCode": "GDU0030",
+      "name": "Quạt treo tường Vinawind 400X-HĐ (có điều khiển)",
+      "brand": "Vinawind",
+      "description": "Quạt treo tường Vinawind 400X-HĐ hoạt động với 3 tốc độ, có thể chuyển hướng, chế độ gió thoảng, hẹn giờ tắt bằng tay hoặc ấn nút điều khiển.",
+      "price": 599000,
+      "finalPrice": 515140,
+      "status": "Còn hàng",
+      "imageUrl": null
     }
   },
   {
@@ -402,7 +430,7 @@
       "price": 3590000,
       "finalPrice": 2584800,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0031.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -416,7 +444,7 @@
       "price": 3690000,
       "finalPrice": 2767500,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0032.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -430,7 +458,7 @@
       "price": 2590000,
       "finalPrice": 2253300,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0033.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -444,7 +472,7 @@
       "price": 2390000,
       "finalPrice": 1959800,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0034.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -458,7 +486,7 @@
       "price": 590000,
       "finalPrice": 466100,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0035.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -472,7 +500,7 @@
       "price": 2790000,
       "finalPrice": 2427300,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0036.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -486,7 +514,7 @@
       "price": 2750000,
       "finalPrice": 2337500,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0037.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -500,7 +528,7 @@
       "price": 2850000,
       "finalPrice": 1653000,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0038.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -514,7 +542,7 @@
       "price": 4850000,
       "finalPrice": 4462000,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0039.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -528,7 +556,7 @@
       "price": 1190000,
       "finalPrice": 749700,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0040.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -542,7 +570,7 @@
       "price": 2550000,
       "finalPrice": 2167500,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0041.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -556,7 +584,7 @@
       "price": 1390000,
       "finalPrice": 1014700,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0042.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -570,7 +598,7 @@
       "price": 1390000,
       "finalPrice": 1042500,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0043.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -584,7 +612,7 @@
       "price": 2190000,
       "finalPrice": 1773900,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0044.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -598,7 +626,7 @@
       "price": 1790000,
       "finalPrice": 1288800,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0045.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -612,7 +640,7 @@
       "price": 1790000,
       "finalPrice": 1539400,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0046.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -626,7 +654,7 @@
       "price": 1390000,
       "finalPrice": 1042500,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0047.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -640,7 +668,7 @@
       "price": 1850000,
       "finalPrice": 1554000,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0048.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -654,7 +682,7 @@
       "price": 2150000,
       "finalPrice": 1268500,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0049.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -668,7 +696,7 @@
       "price": 1730000,
       "finalPrice": 1332100,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0050.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -682,7 +710,7 @@
       "price": 2250000,
       "finalPrice": 1687500,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0051.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -696,7 +724,7 @@
       "price": 2790000,
       "finalPrice": 2455200,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0052.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -710,7 +738,7 @@
       "price": 1220000,
       "finalPrice": 963800,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0053.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -724,7 +752,7 @@
       "price": 2499000,
       "finalPrice": 2099160,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0054.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -738,7 +766,7 @@
       "price": 160000,
       "finalPrice": 160000,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0055.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -752,7 +780,7 @@
       "price": 599000,
       "finalPrice": 455240,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0056.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -766,7 +794,7 @@
       "price": 2190000,
       "finalPrice": 2036700,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0057.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -780,7 +808,7 @@
       "price": 1520000,
       "finalPrice": 1155200,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0058.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -794,7 +822,7 @@
       "price": 415000,
       "finalPrice": 311250,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0059.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -808,7 +836,7 @@
       "price": 890000,
       "finalPrice": 658600,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0060.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -822,7 +850,7 @@
       "price": 4990000,
       "finalPrice": 3792400,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0061.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -836,7 +864,7 @@
       "price": 3490000,
       "finalPrice": 2652400,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0062.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -850,7 +878,7 @@
       "price": 1690000,
       "finalPrice": 1690000,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0063.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -864,7 +892,7 @@
       "price": 2290000,
       "finalPrice": 2290000,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0064.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -878,7 +906,7 @@
       "price": 2250000,
       "finalPrice": 1822500,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0065.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -892,7 +920,7 @@
       "price": 2390000,
       "finalPrice": 1912000,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0066.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -906,7 +934,7 @@
       "price": 2890000,
       "finalPrice": 2340900,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0067.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -920,7 +948,7 @@
       "price": 749000,
       "finalPrice": 569240,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0068.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -934,7 +962,7 @@
       "price": 319000,
       "finalPrice": 290290,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0069.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -948,7 +976,7 @@
       "price": 590000,
       "finalPrice": 590000,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0070.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -962,7 +990,7 @@
       "price": 3290000,
       "finalPrice": 1974000,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0071.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -976,7 +1004,7 @@
       "price": 1350000,
       "finalPrice": 918000,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0072.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -990,7 +1018,7 @@
       "price": 2290000,
       "finalPrice": 1648800,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0073.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -1004,7 +1032,7 @@
       "price": 2090000,
       "finalPrice": 1463000,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0074.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -1018,7 +1046,7 @@
       "price": 2790000,
       "finalPrice": 2594700,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0075.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -1032,7 +1060,7 @@
       "price": 2090000,
       "finalPrice": 1818300,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0076.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -1046,7 +1074,7 @@
       "price": 1690000,
       "finalPrice": 1436500,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0077.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -1060,7 +1088,7 @@
       "price": 1390000,
       "finalPrice": 1042500,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0078.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -1074,7 +1102,7 @@
       "price": 3590000,
       "finalPrice": 2620700,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0079.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -1088,7 +1116,7 @@
       "price": 4450000,
       "finalPrice": 3604500,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0080.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -1102,7 +1130,7 @@
       "price": 1750000,
       "finalPrice": 1400000,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0081.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -1116,7 +1144,7 @@
       "price": 5990000,
       "finalPrice": 4792000,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0082.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -1130,7 +1158,7 @@
       "price": 5600000,
       "finalPrice": 4816000,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0083.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -1144,7 +1172,7 @@
       "price": 4350000,
       "finalPrice": 3828000,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0084.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -1158,7 +1186,7 @@
       "price": 3590000,
       "finalPrice": 2477100,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0085.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -1172,7 +1200,7 @@
       "price": 1350000,
       "finalPrice": 1080000,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0086.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -1186,7 +1214,7 @@
       "price": 2550000,
       "finalPrice": 1887000,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0087.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -1200,7 +1228,7 @@
       "price": 2590000,
       "finalPrice": 1916600,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0088.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -1214,7 +1242,7 @@
       "price": 1120000,
       "finalPrice": 672000,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0089.jpeg"
+      "imageUrl": null
     }
   },
   {
@@ -1228,35 +1256,7 @@
       "price": 590000,
       "finalPrice": 495600,
       "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0090.jpeg"
-    }
-  },
-  {
-    "id": "GDU0001",
-    "text": "Nồi cơm điện Cuckoo 6.3 lít CR-3521S Cuckoo Nồi cơm điện dung tích lớn thích hợp cho quán ăn, nhà hàng.",
-    "metadata": {
-      "productCode": "GDU0001",
-      "name": "Nồi cơm điện Cuckoo 6.3 lít CR-3521S",
-      "brand": "Cuckoo",
-      "description": "Nồi cơm điện dung tích lớn thích hợp cho quán ăn, nhà hàng.",
-      "price": 4390000,
-      "finalPrice": 3863200,
-      "status": "Còn hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0001.jpeg"
-    }
-  },
-  {
-    "id": "GDU0013",
-    "text": "Lò vi sóng LG NeoChef MH6535GID 25 lít LG Công nghệ Smart Inverter nấu nướng nhanh, chín đều.",
-    "metadata": {
-      "productCode": "GDU0013",
-      "name": "Lò vi sóng LG NeoChef MH6535GID 25 lít",
-      "brand": "LG",
-      "description": "Công nghệ Smart Inverter nấu nướng nhanh, chín đều.",
-      "price": 3650000,
-      "finalPrice": 3285000,
-      "status": "Hết hàng",
-      "imageUrl": "http://localhost:4000/static/products/GDU0013.jpeg"
+      "imageUrl": null
     }
   }
 ]

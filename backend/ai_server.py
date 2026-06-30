@@ -4,6 +4,7 @@ import json
 import os
 import re
 import tempfile
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
@@ -17,6 +18,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
+
+from force_ipv4 import enable_ipv4_only
+
+enable_ipv4_only()
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
@@ -34,7 +39,7 @@ FALLBACK_MODEL_NAME = "langgraph-salesbot"
 LOCAL_MODEL_NAME = "local-product-kb-v1"
 DEEPSEEK_MODEL_NAME = os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
 DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
-INTENT_LLM_TIMEOUT_SECONDS = float(os.getenv("INTENT_LLM_TIMEOUT_SECONDS", "5"))
+INTENT_LLM_TIMEOUT_SECONDS = float(os.getenv("INTENT_LLM_TIMEOUT_SECONDS", "10"))
 MAX_IMAGE_UPLOAD_BYTES = int(os.getenv("MAX_IMAGE_UPLOAD_BYTES", str(8 * 1024 * 1024)))
 ALLOWED_IMAGE_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 MIN_PRODUCT_HIT_SCORE = float(os.getenv("MIN_PRODUCT_HIT_SCORE", "4.0"))
@@ -48,6 +53,22 @@ INTENT_VALUES = {
     "ASK_HUMAN",
     "PRICE_NEGOTIATION",
 }
+GENERAL_CHAT_PATTERNS = (
+    "xin chao",
+    "chao",
+    "hello",
+    "hi",
+    "hey",
+    "alo",
+    "cam on",
+    "thanks",
+    "thank you",
+    "ok",
+    "oke",
+    "oke em",
+    "bye",
+    "tam biet",
+)
 
 PHONE_RE = re.compile(r"(?<!\d)(?:\+?84|0)(?:[\s.\-]?\d){8,10}(?!\d)")
 PRODUCT_CODE_RE = re.compile(r"\bGDU\d{3,6}\b", re.IGNORECASE)
@@ -218,6 +239,30 @@ def _history_messages(request: ChatRequest) -> list[tuple[str, str]]:
     if text:
         messages.append(("human", text))
     return messages
+
+
+def _normalize_text(text: str) -> str:
+    value = unicodedata.normalize("NFKD", str(text or ""))
+    value = "".join(char for char in value if not unicodedata.combining(char))
+    value = value.lower().replace("đ", "d")
+    value = re.sub(r"[^a-z0-9]+", " ", value)
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def _is_general_chat_message(text: str) -> bool:
+    normalized = _normalize_text(text)
+    if not normalized:
+        return False
+    return normalized in GENERAL_CHAT_PATTERNS
+
+
+def _general_chat_reply(text: str) -> str:
+    normalized = _normalize_text(text)
+    if normalized in {"cam on", "thanks", "thank you"}:
+        return "Dạ em cảm ơn mình ạ. Nếu mình cần xem giá, tồn kho hay tư vấn sản phẩm nào thì nhắn em nhé."
+    if normalized in {"bye", "tam biet"}:
+        return "Dạ em chào mình ạ. Khi nào cần tư vấn sản phẩm, mình cứ nhắn em bất cứ lúc nào nhé."
+    return "Dạ em chào mình ạ. Em có thể hỗ trợ mình tìm sản phẩm, xem giá, tồn kho và bảo hành. Mình đang quan tâm món nào nhé?"
 
 
 def _json_object_from_text(text: str) -> dict:
@@ -515,6 +560,21 @@ def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
         }
         return _with_low_confidence_handoff(data, request)
 
+    if _is_general_chat_message(text):
+        return {
+            "reply": _general_chat_reply(text),
+            "confidence": 0.95,
+            "handoff": False,
+            "handoffReason": None,
+            "tags": [],
+            "retrievedProducts": [],
+            "debug": {
+                "intent": "GENERAL_CHAT",
+                "model": "local-general-chat-router",
+                "latencyMs": int((perf_counter() - started) * 1000),
+            },
+        }
+
     # Số điện thoại là THỰC THỂ (regex), không phải keyword ý định — giữ lại.
     if request.businessRules.handoffWhenPhoneDetected and PHONE_RE.search(text):
         classification = IntentClassification(
@@ -811,10 +871,10 @@ def _create_product_kb() -> ProductKB:
                 express_base_url=os.getenv("EXPRESS_PUBLIC_BASE_URL", "http://localhost:4000"),
                 public_base_url=os.getenv("AI_PUBLIC_BASE_URL", "http://127.0.0.1:8000"),
             )
-            print(f"✅ ProductKB dùng Postgres chung: {len(kb.products)} sản phẩm.")
+            print(f"ProductKB using shared Postgres: {len(kb.products)} products.")
             return kb
         except Exception as exc:
-            print(f"⚠️ Không kết nối được Postgres ({type(exc).__name__}: {exc}); tạm dùng JSON KB.")
+            print(f"Warning: could not connect to Postgres ({type(exc).__name__}: {exc}); falling back to JSON KB.")
 
     return ProductKB(
         store_path=_backend_path_from_env("PRODUCT_KB_JSON", BASE_DIR / "data" / "products_kb.json"),

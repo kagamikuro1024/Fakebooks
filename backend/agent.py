@@ -10,6 +10,9 @@ from tools import identify_product_from_image, search_products
 from dotenv import load_dotenv
 from pathlib import Path
 import os
+from force_ipv4 import enable_ipv4_only
+
+enable_ipv4_only()
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
