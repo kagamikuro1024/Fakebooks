@@ -64,6 +64,7 @@ INTENT_VALUES = {
     "ASK_HUMAN",
     "PRICE_NEGOTIATION",
 }
+SORT_BY_VALUES = {"biggest_discount", "cheapest", "most_expensive"}
 
 PHONE_RE = re.compile(r"(?<!\d)(?:\+?84|0)(?:[\s.\-]?\d){8,10}(?!\d)")
 PRODUCT_CODE_RE = re.compile(r"\bGDU\d{3,6}\b", re.IGNORECASE)
@@ -165,6 +166,7 @@ class IntentClassification:
     error: str | None = None
     # Truy vấn tìm sản phẩm đã được LLM diễn giải (làm sạch viết tắt/không dấu).
     search_query: str | None = None
+    sort_by: str | None = None
 
 
 _agent_graph: Any | None = None
@@ -336,7 +338,7 @@ def _classify_intent_with_llm(request: ChatRequest, hits: list[SearchHit]) -> In
 
     system_prompt = (
         "You classify one customer message for a Vietnamese home-appliance sales chatbot. "
-        "Return only compact JSON with keys: intent, confidence, reason, searchQuery. "
+        "Return only compact JSON with keys: intent, confidence, reason, searchQuery, sortBy. "
         f"Allowed intents: {', '.join(sorted(INTENT_VALUES))}. "
         "Vietnamese customers often write informally: no diacritics, teencode, abbreviations and slang "
         "(k/ko/kh=không, dc/đc=được, sp=sản phẩm, re=rẻ, bn=bao nhiêu, ship=giao hàng, m/mn=mình/mọi người, "
@@ -346,12 +348,13 @@ def _classify_intent_with_llm(request: ChatRequest, hits: list[SearchHit]) -> In
         "Use PRICE_NEGOTIATION only according to the intent routing skill below; a budget filter is not negotiation. "
         "Use COMPLAINT for complaints, returns, defects, bad experiences, refunds, or dissatisfaction. "
         "Use ASK_HUMAN when the customer asks for a real person, staff, consultant, phone callback, or hotline. "
-        "Use OUT_OF_KB when the message asks for product/shop information but the supplied matchingProducts list is empty or clearly irrelevant. "
+        "Use OUT_OF_KB when the message asks for product/shop information but the supplied matchingProducts list is empty or clearly irrelevant, except ranking requests handled by sortBy. "
         "Use GENERAL_CHAT only for greetings, thanks, small talk, or non-product chat that needs no handoff. "
         "CUSTOMER_PHONE is allowed only when the message includes a phone number. "
         "searchQuery: rewrite the customer's product need into a clean Vietnamese search phrase WITH correct diacritics, "
         "expanding abbreviations (e.g. 'co ncd toshiba k' -> 'nồi cơm điện Toshiba'; 'lvs sharp re' -> 'lò vi sóng Sharp'). "
         "If the message is not a product question, set searchQuery to an empty string. "
+        "sortBy: use one of cheapest, most_expensive, biggest_discount for product ranking/comparison requests; otherwise null. "
         "Do not answer the customer.\n\n"
         "<intent_routing_skill>\n"
         f"{INTENT_ROUTING_SKILL}\n"
@@ -370,7 +373,7 @@ def _classify_intent_with_llm(request: ChatRequest, hits: list[SearchHit]) -> In
             {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
         ],
         "temperature": 0,
-        "max_tokens": 180,
+        "max_tokens": 220,
     }
     headers = {
         "Authorization": f"Bearer {os.getenv('OPENAI_API_KEY')}",
@@ -391,6 +394,8 @@ def _classify_intent_with_llm(request: ChatRequest, hits: list[SearchHit]) -> In
         confidence = max(0.0, min(1.0, float(parsed.get("confidence", 0.0))))
         reason = str(parsed.get("reason") or "").strip()
         search_query = str(parsed.get("searchQuery") or "").strip() or None
+        sort_by_raw = str(parsed.get("sortBy") or "").strip()
+        sort_by = sort_by_raw if sort_by_raw in SORT_BY_VALUES else None
     except Exception as exc:
         if hits:
             return IntentClassification(
@@ -420,6 +425,7 @@ def _classify_intent_with_llm(request: ChatRequest, hits: list[SearchHit]) -> In
         reason=reason,
         model=OPENAI_MODEL_NAME,
         search_query=search_query,
+        sort_by=sort_by,
     )
 
 
@@ -433,6 +439,8 @@ def _intent_debug(classification: IntentClassification) -> dict[str, Any]:
         debug["intentReason"] = classification.reason
     if classification.error:
         debug["intentError"] = classification.error
+    if classification.sort_by:
+        debug["intentSortBy"] = classification.sort_by
     return debug
 
 
@@ -545,6 +553,34 @@ def _sorted_hits(hits: list[SearchHit], sort_intent: str | None) -> list[SearchH
     if sort_intent == "most_expensive":
         return sorted(hits, key=lambda h: (h.product.finalPrice or h.product.price or 0), reverse=True)
     return hits
+
+
+def _catalog_ranked_hits(
+    kb: ProductKB,
+    sort_intent: str | None,
+    limit: int = 8,
+    min_price: int | None = None,
+    max_price: int | None = None,
+) -> list[SearchHit]:
+    if not sort_intent:
+        return []
+
+    hits: list[SearchHit] = []
+    for product in kb.products:
+        effective_price = product.finalPrice or product.price
+        if not effective_price:
+            continue
+        if max_price is not None and effective_price > max_price:
+            continue
+        if min_price is not None and effective_price < min_price:
+            continue
+
+        score = 8.0
+        if product.status == IN_STOCK_STATUS:
+            score += 0.25
+        hits.append(SearchHit(product=product, score=score))
+
+    return _sorted_hits(hits, sort_intent)[: max(1, min(limit, 8))]
 
 
 def _format_product_line(hit: SearchHit) -> str:
@@ -758,7 +794,13 @@ _PRICE_WORDS = {
     "duoi", "tren", "trieu", "tr", "cu", "k", "nghin", "ngan", "tam", "khoang",
     "gia", "co", "ma", "gan", "hon", "re", "mac", "tien", "vnd", "dong", "muc",
     "chi", "qua", "toi", "khong", "tro", "xuong", "tu", "den", "thap", "chua",
-    "it", "nhat", "da",
+    "it", "nhat", "da", "dat", "cao", "cap", "xin",
+    "san", "pham", "mau", "hang", "loai", "cai", "nao",
+    "product", "products", "item", "items", "which", "what", "most", "least",
+    "expensive", "highest", "priced", "price", "premium", "priciest", "cheapest",
+    "lowest", "cheap", "affordable", "discount", "deal", "sale", "best", "biggest",
+    "dung", "home", "household", "appliance", "appliances", "catalog", "all", "store",
+    "giam", "sau", "nhieu", "manh", "soc", "khuyen", "mai", "uu", "dai",
 }
 
 
@@ -865,10 +907,8 @@ def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
 
     # Ràng buộc GIÁ (entity) — áp dụng kể cả khi LLM lỗi (vd khách nói "dưới 1 triệu").
     price_min, price_max = parse_price_constraint(text)
-
     # Truy hồi thô làm ngữ cảnh cho LLM phân loại.
     raw_hits = _meaningful_hits(text, kb.search(text, limit=8, min_price=price_min, max_price=price_max))
-
     # FULL-LLM intent: hiểu cả viết tắt / tiếng lóng / không dấu (không còn keyword gate).
     classification = _classify_intent_with_llm(request, raw_hits)
     final_intent = classification.intent
@@ -878,13 +918,95 @@ def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
         print(f"[WARN] Intent classification failed: {classification.error}")
 
     # Câu tìm kiếm: ưu tiên searchQuery LLM; nếu LLM lỗi thì mượn ngữ cảnh tin khách gần nhất.
+    sort_intent = classification.sort_by
+    if not sort_intent and (classification.error or classification.model == LOCAL_MODEL_NAME):
+        sort_intent = parse_sort_intent(text)
+
     query_for_search = classification.search_query or _fallback_query(request, text)
+    broad_catalog_rank = bool(sort_intent and not _has_product_tokens(query_for_search))
+    ranked_catalog_hits = (
+        _catalog_ranked_hits(kb, sort_intent, min_price=price_min, max_price=price_max)
+        if broad_catalog_rank
+        else []
+    )
+
     hits = _meaningful_hits(
         query_for_search,
         kb.search(query_for_search, limit=8, min_price=price_min, max_price=price_max),
     )
     if not hits:
         hits = raw_hits
+    if sort_intent and not broad_catalog_rank and _has_product_tokens(query_for_search):
+        ranked_matching_hits = _meaningful_hits(
+            query_for_search,
+            kb.search(
+                query_for_search,
+                limit=max(8, len(kb.products)),
+                min_price=price_min,
+                max_price=price_max,
+            ),
+        )
+        if ranked_matching_hits:
+            hits = ranked_matching_hits
+    if sort_intent:
+        if broad_catalog_rank:
+            hits = ranked_catalog_hits or _catalog_ranked_hits(
+                kb,
+                sort_intent,
+                min_price=price_min,
+                max_price=price_max,
+            )
+            if hits and final_intent in {"PRICE_NEGOTIATION", "OUT_OF_KB", "GENERAL_CHAT"}:
+                classification = IntentClassification(
+                    intent="PRODUCT_SEARCH",
+                    confidence=max(classification.confidence, 0.86),
+                    reason=(
+                        f"Catalog ranking guard overrode classifier intent {final_intent}; "
+                        f"sort_intent={sort_intent}."
+                    ),
+                    model=classification.model,
+                    error=classification.error,
+                    search_query=query_for_search,
+                    sort_by=sort_intent,
+                )
+                final_intent = classification.intent
+        elif hits:
+            hits = _sorted_hits(hits, sort_intent)
+            if final_intent in {"PRICE_NEGOTIATION", "OUT_OF_KB", "GENERAL_CHAT"}:
+                classification = IntentClassification(
+                    intent="PRODUCT_SEARCH",
+                    confidence=max(classification.confidence, 0.86),
+                    reason=(
+                        f"Catalog ranking guard overrode classifier intent {final_intent}; "
+                        f"sort_intent={sort_intent}."
+                    ),
+                    model=classification.model,
+                    error=classification.error,
+                    search_query=query_for_search,
+                    sort_by=sort_intent,
+                )
+                final_intent = classification.intent
+        elif not _has_product_tokens(query_for_search):
+            hits = ranked_catalog_hits or _catalog_ranked_hits(
+                kb,
+                sort_intent,
+                min_price=price_min,
+                max_price=price_max,
+            )
+            if hits and final_intent in {"PRICE_NEGOTIATION", "OUT_OF_KB", "GENERAL_CHAT"}:
+                classification = IntentClassification(
+                    intent="PRODUCT_SEARCH",
+                    confidence=max(classification.confidence, 0.86),
+                    reason=(
+                        f"Catalog ranking guard overrode classifier intent {final_intent}; "
+                        f"sort_intent={sort_intent}."
+                    ),
+                    model=classification.model,
+                    error=classification.error,
+                    search_query=query_for_search,
+                    sort_by=sort_intent,
+                )
+                final_intent = classification.intent
 
     if small_talk:
         if final_intent != "GENERAL_CHAT":
@@ -916,6 +1038,7 @@ def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
             model=classification.model,
             error=classification.error,
             search_query=query_for_search,
+            sort_by=classification.sort_by,
         )
         final_intent = classification.intent
         budget_guard_applied = True
@@ -936,7 +1059,6 @@ def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
     product_question = final_intent == "PRODUCT_SEARCH" or bool(hits)
 
     # Hiểu yêu cầu XẾP HẠNG (rẻ nhất / giảm sâu nhất / đắt nhất) -> sắp lại hits.
-    sort_intent = parse_sort_intent(text)
     if sort_intent and hits:
         hits = _sorted_hits(hits, sort_intent)
 
@@ -948,7 +1070,7 @@ def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
     llm_reply: str | None = None
     agent_error: str | None = None
     reply_source = "local-template"
-    if not openai_classify_down:
+    if not openai_classify_down and not sort_intent:
         llm_reply, agent_error = _invoke_agent_reply(request)
         if llm_reply:
             reply_source = "openai-agent"
@@ -957,7 +1079,7 @@ def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
 
     # Gemini text fallback is now OPT-IN (AI_GEMINI_TEXT_FALLBACK). Without it, OpenAI failures
     # surface as handoffs/local templates instead of silently switching to Gemini.
-    if not llm_reply and product_question and GEMINI_TEXT_FALLBACK_ENABLED:
+    if not llm_reply and product_question and GEMINI_TEXT_FALLBACK_ENABLED and not sort_intent:
         llm_reply = _gemini_reply(request, hits, sort_intent)
         if llm_reply:
             reply_source = "gemini-fallback"
@@ -977,13 +1099,16 @@ def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
             hits = []
     elif product_question:
         # Không có LLM: cần đủ slot (loại + giá) mới liệt kê; thiếu thì hỏi lại (không show card).
-        missing, examples = _missing_slots(request, text)
-        if missing:
-            reply = _clarify_template(missing, examples)
-            reply_source = "slot-clarify"
-            hits = []
-        else:
+        if sort_intent and hits:
             reply = _reply_for_hits(hits, sort_intent)
+        else:
+            missing, examples = _missing_slots(request, text)
+            if missing:
+                reply = _clarify_template(missing, examples)
+                reply_source = "slot-clarify"
+                hits = []
+            else:
+                reply = _reply_for_hits(hits, sort_intent)
     else:
         reply = _small_talk_reply(text) if small_talk else _general_reply()
         hits = []
