@@ -1,6 +1,6 @@
 # SalesBot - Integrated_Chatbot
 
-SalesBot là bot tư vấn bán hàng đồ gia dụng sử dụng LangGraph/DeepSeek cho chế độ console và FastAPI cho server tích hợp backend.
+SalesBot là bot tư vấn bán hàng đồ gia dụng sử dụng LangGraph/OpenAI cho chế độ console và FastAPI cho server tích hợp backend.
 
 ## Tính năng
 
@@ -21,7 +21,8 @@ pip install -r requirements.txt
 Tạo file `backend/.env` với nội dung:
 
 ```env
-DEEPSEEK_API_KEY=your-deepseek-api-key-here
+OPENAI_API_KEY=your-openai-api-key-here
+OPENAI_MODEL=gpt-4.1-nano
 GEMINI_API_KEY=your-gemini-api-key-here
 GEMINI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
 GEMINI_VISION_MODEL=gemini-2.5-flash

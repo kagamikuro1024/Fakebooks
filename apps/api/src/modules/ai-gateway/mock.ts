@@ -20,6 +20,10 @@ export const mockAiGateway: IAiGateway = {
     // "khong" (không) matching the complaint keyword "hong", or "ten" matching "te".
     const hasWord = (kw: string) =>
       new RegExp(`(^|[^a-z0-9])${norm(kw)}([^a-z0-9]|$)`).test(normalized);
+    const isSmallTalk = /^(xin )?chao( shop| ban| em| anh| chi| ad)?$/.test(normalized)
+      || /^(hi|hello|hey|alo|aloo)( shop| ban| em| anh| chi| ad)?$/.test(normalized)
+      || /^(shop|em|ad|admin) oi$/.test(normalized)
+      || /^(cam on|thanks|thank you|tks|ok|oke|okie|da|vang|uh|um|bye|tam biet)$/.test(normalized);
 
     // 1. Phone number detection
     const phoneRegex = /\b0\d{9}\b/;
@@ -31,6 +35,29 @@ export const mockAiGateway: IAiGateway = {
         handoffReason: 'CUSTOMER_PHONE',
         tags: ['Cần chốt đơn'],
         retrievedProducts: [],
+      };
+    }
+
+    if (isSmallTalk) {
+      const isThanks = /^(cam on|thanks|thank you|tks)$/.test(normalized);
+      const isBye = /^(bye|tam biet)$/.test(normalized);
+      return {
+        reply: isThanks
+          ? 'Dạ em cảm ơn mình ạ. Mình cần tìm món gia dụng nào thì nhắn em hỗ trợ ngay nha.'
+          : isBye
+            ? 'Dạ em chào mình ạ. Khi nào cần xem sản phẩm gia dụng thì mình nhắn em nhé.'
+            : 'Dạ em chào mình ạ. Shop có nồi cơm, lò vi sóng, máy xay/ép, máy hút bụi, quạt... Mình đang cần món nào để em gợi ý nhanh nhé?',
+        confidence: 0.92,
+        handoff: false,
+        handoffReason: null,
+        tags: [],
+        retrievedProducts: [],
+        debug: {
+          intent: 'GENERAL_CHAT',
+          retrievalQuery: text,
+          model: 'mock-small-talk-v1',
+          latencyMs: 20,
+        },
       };
     }
 
