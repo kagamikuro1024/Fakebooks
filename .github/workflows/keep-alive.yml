@@ -1,0 +1,26 @@
+name: Keep Hugging Face Space Alive
+
+on:
+  schedule:
+    # Run every 12 hours (at 00:00 and 12:00 UTC) to keep the Space from sleeping
+    - cron: '0 */12 * * *'
+  workflow_dispatch: # Allows running manually in GitHub actions tab
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping HF Space Health Endpoint
+        run: |
+          echo "Pinging Space at: https://kurokami-1024-ba-bazaar.hf.space/api/health"
+          RESPONSE=$(curl -s -w "%{http_code}" -o response.json https://kurokami-1024-ba-bazaar.hf.space/api/health)
+          echo "HTTP Response Code: $RESPONSE"
+          echo "Response Body:"
+          cat response.json
+          
+          # Check if request succeeded (200 OK)
+          if [ "$RESPONSE" -ne 200 ]; then
+            echo "❌ Failed to ping Hugging Face Space"
+            exit 1
+          fi
+          echo "✅ HF Space is alive and healthy!"

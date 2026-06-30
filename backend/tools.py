@@ -24,19 +24,27 @@ def _get_product_kb() -> ProductKB:
 
 
 @tool
-def search_products(query: str, limit: int = 5) -> str:
+def search_products(
+    query: str,
+    limit: int = 5,
+    max_price: int | None = None,
+    min_price: int | None = None,
+) -> str:
     """
     Tìm sản phẩm gia dụng trong knowledge base của shop.
 
     Tham số:
     query: nhu cầu hoặc từ khóa của khách, ví dụ "nồi cơm Toshiba", "máy hút bụi"
     limit: số sản phẩm tối đa cần trả về, mặc định 5
+    max_price: giá tối đa (VND) khách chấp nhận. Khi khách nêu ngân sách như
+               "dưới 1 triệu" hãy truyền max_price=1000000; "tầm 500k" -> 600000.
+    min_price: giá tối thiểu (VND) nếu khách yêu cầu (vd "trên 2 triệu" -> 2000000).
 
     Trả về danh sách sản phẩm có mã, tên, giá sau giảm, giá gốc, trạng thái,
     tồn kho, thương hiệu, mô tả ngắn, URL sản phẩm và URL ảnh nếu có.
     """
     kb = _get_product_kb()
-    hits = kb.search(query, limit=max(1, min(limit, 8)))
+    hits = kb.search(query, limit=max(1, min(limit, 8)), min_price=min_price, max_price=max_price)
     if not hits:
         return (
             "Không tìm thấy sản phẩm phù hợp trong dữ liệu hiện có. "

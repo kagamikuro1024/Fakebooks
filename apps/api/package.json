@@ -6,7 +6,8 @@
     "dev": "tsnd --respawn --transpile-only src/index.ts",
     "build": "prisma generate && tsc",
     "db:migrate": "prisma migrate dev",
-    "db:seed": "ts-node prisma/seed.ts"
+    "db:seed": "ts-node prisma/seed.ts",
+    "db:seed:demo": "ts-node prisma/seed-demo.ts"
   },
   "dependencies": {
     "@fakebook/shared": "workspace:*",

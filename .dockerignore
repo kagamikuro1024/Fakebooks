@@ -1,0 +1,11 @@
+node_modules
+.venv
+dist
+.git
+.env
+*.log
+apps/web/dist
+apps/api/dist
+packages/shared/dist
+backend/__pycache__
+backend/.venv

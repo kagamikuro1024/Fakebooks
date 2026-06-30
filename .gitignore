@@ -12,6 +12,7 @@ build/
 pgdata/
 .eslintcache
 
-# Project storage (extracted products images)
-apps/api/storage/products/*
-!apps/api/storage/products/.gitkeep
+# Project storage - IGNORE uploads and raw data, but TRACK product images
+apps/api/storage/uploads/
+backend/raw_data/
+*.xlsx

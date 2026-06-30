@@ -25,13 +25,26 @@ enable_ipv4_only()
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
+LLM_SKILLS_DIR = BASE_DIR / "llm_skills"
 
 os.environ.setdefault("PRODUCT_KB_JSON", str(BASE_DIR / "data" / "products_kb.json"))
 os.environ.setdefault("PRODUCT_CHUNKS_JSON", str(BASE_DIR / "data" / "chunks.json"))
 os.environ.setdefault("PRODUCT_IMAGES_DIR", str(BASE_DIR / "data" / "images"))
 
 import tools as agent_tools
-from product_kb import IN_STOCK_STATUS, ProductKB, SearchHit, format_vnd
+from product_kb import (
+    CATEGORY_SUBTYPES,
+    IN_STOCK_STATUS,
+    ProductKB,
+    SearchHit,
+    detect_category,
+    format_vnd,
+    has_subtype,
+    meaningful_query_tokens,
+    normalize_text,
+    parse_price_constraint,
+    parse_sort_intent,
+)
 
 SERVICE_NAME = "ai-sales-chatbot"
 SERVICE_VERSION = "1.0.0"
@@ -39,10 +52,13 @@ FALLBACK_MODEL_NAME = "langgraph-salesbot"
 LOCAL_MODEL_NAME = "local-product-kb-v1"
 DEEPSEEK_MODEL_NAME = os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
 DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
-INTENT_LLM_TIMEOUT_SECONDS = float(os.getenv("INTENT_LLM_TIMEOUT_SECONDS", "10"))
+INTENT_LLM_TIMEOUT_SECONDS = float(os.getenv("INTENT_LLM_TIMEOUT_SECONDS", "5"))
 MAX_IMAGE_UPLOAD_BYTES = int(os.getenv("MAX_IMAGE_UPLOAD_BYTES", str(8 * 1024 * 1024)))
 ALLOWED_IMAGE_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 MIN_PRODUCT_HIT_SCORE = float(os.getenv("MIN_PRODUCT_HIT_SCORE", "4.0"))
+# When OpenAI is configured but fails, allow Gemini to answer text chats.
+# Default is FALSE so OpenAI problems are visible instead of silently switching models.
+GEMINI_TEXT_FALLBACK_ENABLED = os.getenv("AI_GEMINI_TEXT_FALLBACK", "").lower() in {"1", "true", "yes"}
 INTENT_VALUES = {
     "PRODUCT_SEARCH",
     "GENERAL_CHAT",
@@ -77,6 +93,12 @@ IMAGE_SUGGESTED_CODE_RE = re.compile(r"Mã gợi ý:\s*([A-Za-z0-9_-]+)", re.IGN
 IMAGE_STATE_RE = re.compile(r"Trạng thái:\s*([A-Za-z0-9_-]+)", re.IGNORECASE)
 IMAGE_CONFIDENCE_RE = re.compile(r"Độ tin cậy:\s*(high|medium|low)", re.IGNORECASE)
 IMAGE_SCORE_RE = re.compile(r"score:\s*(\d+(?:\.\d+)?)%", re.IGNORECASE)
+SMALL_TALK_PATTERNS = (
+    r"(xin )?chao( shop| ban| em| anh| chi| ad)?",
+    r"(hi|hello|hey|alo|aloo)( shop| ban| em| anh| chi| ad)?",
+    r"(shop|em|ad|admin) oi",
+    r"(cam on|thanks|thank you|tks|ok|oke|okie|da|vang|uh|um|bye|tam biet)",
+)
 # NOTE: Các list cụm-từ-cứng để dò ý định đã được GỠ theo yêu cầu chủ nhà.
 # Ý định khách hàng (đặt hàng, khiếu nại, mặc cả, gặp người, chat chung...) nay
 # do FULL LLM phân loại (xem _classify_intent_with_llm) để hiểu cả viết tắt /
@@ -187,6 +209,17 @@ def _error_response(status_code: int, code: str, message: str) -> JSONResponse:
     )
 
 
+def _load_llm_skill(filename: str) -> str:
+    try:
+        return (LLM_SKILLS_DIR / filename).read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        print(f"[WARN] Could not load LLM skill {filename}: {exc}")
+        return ""
+
+
+INTENT_ROUTING_SKILL = _load_llm_skill("intent_routing.md")
+
+
 async def require_auth(authorization: str | None = Header(default=None)) -> None:
     expected_key = os.getenv("AI_API_KEY")
     if not expected_key:
@@ -199,8 +232,8 @@ async def require_auth(authorization: str | None = Header(default=None)) -> None
         )
 
 
-def _has_real_deepseek_key() -> bool:
-    key = (os.getenv("DEEPSEEK_API_KEY") or "").strip()
+def _has_real_openai_key() -> bool:
+    key = (os.getenv("OPENAI_API_KEY") or "").strip()
     if not key:
         return False
     lowered = key.lower()
@@ -210,6 +243,23 @@ def _has_real_deepseek_key() -> bool:
         or "replace-with" in lowered
         or key == "your-d...here"
     )
+
+
+def _log_ai_config() -> None:
+    openai_ok = _has_real_openai_key()
+    gemini_ok = _has_real_gemini_key()
+    agent_disabled = os.getenv("AI_DISABLE_AGENT", "").lower() in {"1", "true", "yes"}
+    if not openai_ok:
+        print("[WARN] OPENAI_API_KEY is missing or still a placeholder. Text replies will NOT use OpenAI.")
+    else:
+        print(f"[OK] OpenAI configured (model: {OPENAI_MODEL_NAME}).")
+    if not gemini_ok:
+        print("[WARN] GEMINI_API_KEY is missing or still a placeholder. Image search/vision will not work.")
+    else:
+        print("[OK] Gemini configured (vision + embeddings).")
+    if agent_disabled:
+        print("[INFO] AI_DISABLE_AGENT is set; the OpenAI agent is disabled.")
+    print(f"[INFO] Gemini text fallback: {'enabled' if GEMINI_TEXT_FALLBACK_ENABLED else 'disabled'}.")
 
 
 def _get_agent_graph() -> Any | None:
@@ -229,7 +279,7 @@ def _get_agent_graph() -> Any | None:
 
 def _history_messages(request: ChatRequest) -> list[tuple[str, str]]:
     messages: list[tuple[str, str]] = []
-    for item in request.conversationHistory[-8:]:
+    for item in request.conversationHistory[-16:]:
         content = item.content.strip()
         if not content:
             continue
@@ -306,19 +356,27 @@ def _retrieval_for_intent(hits: list[SearchHit]) -> list[dict[str, Any]]:
 
 
 def _classify_intent_with_llm(request: ChatRequest, hits: list[SearchHit]) -> IntentClassification:
-    if not _has_real_deepseek_key():
+    if _is_small_talk(request.message.text) and not _has_real_openai_key():
+        return IntentClassification(
+            intent="GENERAL_CHAT",
+            confidence=0.92,
+            reason="Local small-talk detector matched a greeting/acknowledgement.",
+            search_query="",
+        )
+
+    if not _has_real_openai_key():
         if hits:
             return IntentClassification(
                 intent="PRODUCT_SEARCH",
                 confidence=0.72,
                 reason="LLM classifier unavailable; using retrieved product match only.",
-                error="DEEPSEEK_API_KEY is not configured",
+                error="OPENAI_API_KEY is not configured",
             )
         return IntentClassification(
             intent="GENERAL_CHAT",
             confidence=0.5,
             reason="LLM classifier unavailable and no product was retrieved.",
-            error="DEEPSEEK_API_KEY is not configured",
+            error="OPENAI_API_KEY is not configured",
         )
 
     system_prompt = (
@@ -330,7 +388,7 @@ def _classify_intent_with_llm(request: ChatRequest, hits: list[SearchHit]) -> In
         "ncd/ncđ=nồi cơm điện, lvs=lò vi sóng, bh=bảo hành). Infer the true meaning regardless of spelling. "
         "Use PRODUCT_SEARCH when the customer asks about products, recommendations, specs, price, warranty, stock, or availability. "
         "Use ORDER_INTENT when the customer wants to buy, place, confirm, ship, or close an order. "
-        "Use PRICE_NEGOTIATION when the customer asks for a special price, extra discount, bargaining, or price matching. "
+        "Use PRICE_NEGOTIATION only according to the intent routing skill below; a budget filter is not negotiation. "
         "Use COMPLAINT for complaints, returns, defects, bad experiences, refunds, or dissatisfaction. "
         "Use ASK_HUMAN when the customer asks for a real person, staff, consultant, phone callback, or hotline. "
         "Use OUT_OF_KB when the message asks for product/shop information but the supplied matchingProducts list is empty or clearly irrelevant. "
@@ -339,7 +397,10 @@ def _classify_intent_with_llm(request: ChatRequest, hits: list[SearchHit]) -> In
         "searchQuery: rewrite the customer's product need into a clean Vietnamese search phrase WITH correct diacritics, "
         "expanding abbreviations (e.g. 'co ncd toshiba k' -> 'nồi cơm điện Toshiba'; 'lvs sharp re' -> 'lò vi sóng Sharp'). "
         "If the message is not a product question, set searchQuery to an empty string. "
-        "Do not answer the customer."
+        "Do not answer the customer.\n\n"
+        "<intent_routing_skill>\n"
+        f"{INTENT_ROUTING_SKILL}\n"
+        "</intent_routing_skill>"
     )
     user_payload = {
         "message": request.message.text.strip(),
@@ -348,7 +409,7 @@ def _classify_intent_with_llm(request: ChatRequest, hits: list[SearchHit]) -> In
         "matchingProducts": _retrieval_for_intent(hits),
     }
     payload = {
-        "model": DEEPSEEK_MODEL_NAME,
+        "model": OPENAI_MODEL_NAME,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
@@ -357,13 +418,13 @@ def _classify_intent_with_llm(request: ChatRequest, hits: list[SearchHit]) -> In
         "max_tokens": 180,
     }
     headers = {
-        "Authorization": f"Bearer {os.getenv('DEEPSEEK_API_KEY')}",
+        "Authorization": f"Bearer {os.getenv('OPENAI_API_KEY')}",
         "Content-Type": "application/json",
     }
 
     try:
         response = requests.post(
-            f"{DEEPSEEK_BASE_URL.rstrip('/')}/chat/completions",
+            f"{OPENAI_BASE_URL.rstrip('/')}/chat/completions",
             json=payload,
             headers=headers,
             timeout=INTENT_LLM_TIMEOUT_SECONDS,
@@ -395,14 +456,14 @@ def _classify_intent_with_llm(request: ChatRequest, hits: list[SearchHit]) -> In
             intent="PRODUCT_SEARCH" if hits else "GENERAL_CHAT",
             confidence=0.5,
             reason=f"LLM returned invalid intent: {intent}",
-            model=DEEPSEEK_MODEL_NAME,
+            model=OPENAI_MODEL_NAME,
             error=f"invalid intent: {intent}",
         )
     return IntentClassification(
         intent=intent,
         confidence=confidence,
         reason=reason,
-        model=DEEPSEEK_MODEL_NAME,
+        model=OPENAI_MODEL_NAME,
         search_query=search_query,
     )
 
@@ -426,6 +487,30 @@ def _meaningful_hits(query: str, hits: list[SearchHit]) -> list[SearchHit]:
     return [hit for hit in hits if hit.score >= MIN_PRODUCT_HIT_SCORE]
 
 
+def _is_small_talk(text: str) -> bool:
+    normalized = normalize_text(text)
+    return bool(normalized) and any(re.fullmatch(pattern, normalized) for pattern in SMALL_TALK_PATTERNS)
+
+
+def _small_talk_reply(text: str) -> str:
+    normalized = normalize_text(text)
+    if re.fullmatch(r"(cam on|thanks|thank you|tks)", normalized):
+        return "Dạ em cảm ơn mình ạ. Mình cần tìm món gia dụng nào thì nhắn em hỗ trợ ngay nha."
+    if re.fullmatch(r"(bye|tam biet)", normalized):
+        return "Dạ em chào mình ạ. Khi nào cần xem sản phẩm gia dụng thì mình nhắn em nhé."
+    return (
+        "Dạ em chào mình ạ. Shop có nồi cơm, lò vi sóng, máy xay/ép, máy hút bụi, quạt... "
+        "Mình đang cần món nào để em gợi ý nhanh nhé?"
+    )
+
+
+def _is_budget_filter_text(text: str, price_min: int | None, price_max: int | None) -> bool:
+    """A short price-only follow-up should refine the prior product search, not trigger handoff."""
+    if price_min is None and price_max is None:
+        return False
+    return not _has_product_tokens(text)
+
+
 def _handoff_message(reason: str) -> tuple[str, list[str]]:
     if reason == "CUSTOMER_PHONE":
         return "Dạ em đã ghi nhận số điện thoại của mình và chuyển tư vấn viên hỗ trợ chốt đơn ạ.", ["Cần chốt đơn"]
@@ -440,6 +525,17 @@ def _handoff_message(reason: str) -> tuple[str, list[str]]:
     return "Dạ hiện em chưa tìm thấy sản phẩm phù hợp trong dữ liệu của shop. Em sẽ chuyển tư vấn viên kiểm tra thêm giúp mình ạ.", ["Ngoài dữ liệu"]
 
 
+def _extract_phone(text: str) -> str | None:
+    """Tách số điện thoại khách gửi, bỏ qua dấu cách / . / - / ngoặc khu vực."""
+    # Chuẩn hóa mã vùng dạng (028), (0234)... thành 028..., 0234... để regex dễ bắt.
+    normalized = re.sub(r"\((0\d{1,2})\)", r"\1", text)
+    match = PHONE_RE.search(normalized)
+    if not match:
+        return None
+    # Trả về dạng sạch, giữ +84/84/0 để nhân viên đọc được.
+    return re.sub(r"[\s.\-]", "", match.group(0))
+
+
 def _handoff_data(
     reason: str,
     request: ChatRequest,
@@ -447,6 +543,7 @@ def _handoff_data(
     classification: IntentClassification,
     started: float,
     model: str = LOCAL_MODEL_NAME,
+    extracted_phone: str | None = None,
 ) -> dict:
     reply, tags = _handoff_message(reason)
     debug = _intent_debug(classification)
@@ -460,6 +557,8 @@ def _handoff_data(
             "phoneDetected": reason == "CUSTOMER_PHONE",
         }
     )
+    if extracted_phone:
+        debug["extractedPhone"] = extracted_phone
     return {
         "reply": reply,
         "confidence": max(classification.confidence, 0.66),
@@ -471,44 +570,166 @@ def _handoff_data(
     }
 
 
+def _discount_pct(product) -> int:
+    if product.price and product.finalPrice and product.price > 0 and product.finalPrice < product.price:
+        return round((product.price - product.finalPrice) / product.price * 100)
+    return 0
+
+
+def _discount_amount(product) -> int:
+    if product.price and product.finalPrice and product.price > product.finalPrice:
+        return int(product.price - product.finalPrice)
+    return 0
+
+
+def _sorted_hits(hits: list[SearchHit], sort_intent: str | None) -> list[SearchHit]:
+    if sort_intent == "biggest_discount":
+        return sorted(hits, key=lambda h: (_discount_pct(h.product), _discount_amount(h.product)), reverse=True)
+    if sort_intent == "cheapest":
+        return sorted(hits, key=lambda h: (h.product.finalPrice or h.product.price or 10**18))
+    if sort_intent == "most_expensive":
+        return sorted(hits, key=lambda h: (h.product.finalPrice or h.product.price or 0), reverse=True)
+    return hits
+
+
 def _format_product_line(hit: SearchHit) -> str:
     product = hit.product
     price = format_vnd(product.finalPrice or product.price)
+    pct = _discount_pct(product)
+    deal = f", đang giảm {pct}%" if pct else ""
     stock = "còn hàng" if product.status == IN_STOCK_STATUS else f"trạng thái {product.status or 'chưa rõ'}"
-    brand = f", thương hiệu {product.brand}" if product.brand else ""
-    return f"{product.name} ({price}, {stock}{brand})"
+    brand = f", {product.brand}" if product.brand else ""
+    return f"{product.name} ({price}{deal}, {stock}{brand})"
 
 
-def _reply_for_hits(hits: list[SearchHit]) -> str:
+def _reply_for_hits(hits: list[SearchHit], sort_intent: str | None = None) -> str:
     if not hits:
-        return "Dạ hiện em chưa tìm thấy sản phẩm phù hợp trong dữ liệu của shop. Em sẽ chuyển tư vấn viên kiểm tra thêm giúp mình ạ."
-
-    if len(hits) == 1:
-        product = hits[0].product
-        price = format_vnd(product.finalPrice or product.price)
-        availability = "còn hàng" if product.status == IN_STOCK_STATUS else f"đang có trạng thái {product.status or 'chưa rõ'}"
-        warranty = f" Bảo hành: {product.warranty}." if product.warranty else ""
         return (
-            f"Dạ shop có {product.name}. Giá hiện tại {price}, sản phẩm {availability}."
-            f"{warranty} Mình muốn em tư vấn thêm về dung tích, công suất hay chính sách bảo hành ạ?"
+            "Dạ mẫu mình đang hỏi thì hiện em chưa thấy trong kho ạ. Mình mô tả thêm chút "
+            "(loại, tầm giá, hay thương hiệu mình thích) để em tìm mẫu hợp hơn nhé?"
         )
 
-    lines = ["Dạ em tìm thấy một số sản phẩm phù hợp:"]
-    for index, hit in enumerate(hits[:3], 1):
-        lines.append(f"{index}. {_format_product_line(hit)}")
-    lines.append("Mình muốn ưu tiên giá tốt, thương hiệu hay dung tích/công suất ạ?")
-    return "\n".join(lines)
+    top = hits[0].product
+    top_price = format_vnd(top.finalPrice or top.price)
+
+    if sort_intent == "biggest_discount":
+        pct = _discount_pct(top)
+        head = (
+            f"Dạ giảm sâu nhất hiện tại là {top.name} — giảm {pct}%, còn {top_price} "
+            f"(giá gốc {format_vnd(top.price)}) ạ."
+            if pct else f"Dạ em gợi ý {top.name}, giá {top_price} ạ."
+        )
+        extras = [f"{h.product.name} (giảm {_discount_pct(h.product)}%)" for h in hits[1:3] if _discount_pct(h.product)]
+        tail = f" Ngoài ra còn {', '.join(extras)} cũng đang ưu đãi tốt." if extras else ""
+        return head + tail + " Mình ưng mẫu nào để em gửi thêm chi tiết nha?"
+
+    if sort_intent == "cheapest":
+        stock = "còn hàng" if top.status == IN_STOCK_STATUS else (top.status or "chưa rõ")
+        return (
+            f"Dạ rẻ nhất là {top.name} — chỉ {top_price} ({stock}) ạ. "
+            "Mình cần thêm tiêu chí gì (thương hiệu, dung tích) để em lọc tiếp không?"
+        )
+
+    if sort_intent == "most_expensive":
+        return (
+            f"Dạ cao cấp nhất nhóm này là {top.name}, giá {top_price} ạ. "
+            "Mình thiên về dòng xịn hay chỉ cần đủ dùng để em tư vấn cho hợp túi tiền nhỉ?"
+        )
+
+    if len(hits) == 1:
+        availability = "còn hàng" if top.status == IN_STOCK_STATUS else f"đang {top.status or 'chưa rõ'}"
+        warranty = f" Bảo hành {top.warranty}." if top.warranty else ""
+        pct = _discount_pct(top)
+        deal = f" (đang giảm {pct}%)" if pct else ""
+        return (
+            f"Dạ shop có {top.name} nha, giá {top_price}{deal}, sản phẩm {availability}.{warranty} "
+            "Mình muốn em nói thêm về dung tích/công suất hay so vài mẫu cho dễ chọn ạ?"
+        )
+
+    items = "\n".join(f"{index}. {_format_product_line(hit)}" for index, hit in enumerate(hits[:3], 1))
+    # Dòng trống ngăn 3 tin: mở đầu / danh sách sản phẩm (gom 1 tin) / câu hỏi chốt.
+    return (
+        "Dạ có vài mẫu hợp với mình nè 👇\n\n"
+        + items
+        + "\n\nMình thích mẫu nào hay tầm giá bao nhiêu để em chọn giúp mẫu ưng nhất nha?"
+    )
 
 
 def _general_reply() -> str:
-    return "Dạ em có thể hỗ trợ mình tìm sản phẩm gia dụng, xem giá, tồn kho và thông tin bảo hành. Mình đang cần sản phẩm nào ạ?"
+    return (
+        "Dạ shop mình có nồi cơm, lò vi sóng, máy xay/ép, máy hút bụi, quạt... đủ cả ạ. "
+        "Mình đang cần món nào, hay cho em xin tầm giá để em gợi ý nhanh nhé?"
+    )
+
+
+_GEMINI_SYSTEM = (
+    "Bạn là nhân viên tư vấn bán đồ gia dụng, nhắn tin tự nhiên như người thật trên Messenger: "
+    "ấm áp, có 'dạ/mình/em', đôi khi 1 emoji nhẹ, không máy móc, KHÔNG markdown (** hay #).\n"
+    "NHỚ toàn bộ hội thoại: gộp thông tin khách đã nói (loại, giá, nhu cầu, mẫu đang quan tâm), không hỏi lại cái đã biết.\n"
+    "SLOT: trước khi liệt kê mẫu cụ thể, cần đủ (1) LOẠI sản phẩm cụ thể và (2) TẦM GIÁ. "
+    "Nếu khách nói chung chung (vd chỉ 'quạt') thì HỎI rõ loại kèm ví dụ (quạt cầm tay/cây/trần/để bàn...) và ĐỪNG liệt kê mẫu vội. "
+    "Chưa biết ngân sách thì hỏi tầm giá. Đủ 2 thông tin mới gợi ý 2-3 mẫu.\n"
+    "FOCUS: nếu khách đang dồn quan tâm vào MỘT mẫu (hỏi sâu, 'lấy cái này', 'cái Toshiba thế nào') thì TẬP TRUNG chốt đúng mẫu đó: "
+    "nêu điểm mạnh + tạo cảm giác nên quyết sớm một cách TRUNG THỰC (đang giảm %, còn hàng có hạn, bán chạy), mời lên đơn; KHÔNG giới thiệu mẫu khác.\n"
+    "CHỈ dùng sản phẩm trong danh sách được cung cấp, không bịa. Báo 'giá sau giảm' là chính. "
+    "Hỏi rẻ nhất/giảm sâu nhất/đắt nhất thì nêu thẳng mẫu đúng trước. Chỉ nói 'còn hàng' khi trạng thái là 'Còn hàng'.\n"
+    "CÁCH NHẮN (quan trọng): tách các TIN bằng MỘT DÒNG TRỐNG (xuống dòng 2 lần). "
+    "Câu mở đầu để riêng 1 tin. TOÀN BỘ danh sách sản phẩm gom vào MỘT tin duy nhất — trong tin đó mỗi sản phẩm "
+    "và mỗi dòng thông tin (tên / thông số / giá / bảo hành) xuống dòng ĐƠN cho dễ đọc; KHÔNG tách từng sản phẩm "
+    "hay từng dòng thành tin riêng, KHÔNG nhồi cả sản phẩm vào một dòng dài. Câu hỏi chốt để riêng 1 tin. "
+    "Đừng để dòng trống sau mỗi câu lẻ. Kết thúc bằng 1 câu hỏi bán hàng tự nhiên."
+)
+
+
+def _gemini_reply(request: ChatRequest, hits: list[SearchHit], sort_intent: str | None) -> str | None:
+    """Khi OpenAI lỗi/timeout: dùng Gemini (đang chạy được) viết câu trả lời tự nhiên từ sản phẩm đã tìm."""
+    if not _has_real_gemini_key() or not hits:
+        return None
+    try:
+        from google import genai
+
+        client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+        catalog = "\n".join(
+            f"- {h.product.name} | mã {h.product.productCode} | giá gốc {format_vnd(h.product.price)} | "
+            f"giá sau giảm {format_vnd(h.product.finalPrice or h.product.price)} | giảm {_discount_pct(h.product)}% | "
+            f"{h.product.status or 'chưa rõ'}"
+            + (f" | bảo hành {h.product.warranty}" if h.product.warranty else "")
+            for h in hits[:5]
+        )
+        history = "\n".join(
+            f"{'Khách' if item.role == 'customer' else 'Tư vấn'}: {item.content.strip()}"
+            for item in request.conversationHistory[-12:]
+            if item.content.strip()
+        )
+        sort_note = {
+            "biggest_discount": "Khách muốn mẫu GIẢM GIÁ SÂU NHẤT — nêu mẫu có % giảm cao nhất trước.",
+            "cheapest": "Khách muốn mẫu RẺ NHẤT — nêu mẫu giá thấp nhất trước.",
+            "most_expensive": "Khách muốn mẫu CAO CẤP/ĐẮT NHẤT — nêu mẫu giá cao nhất trước.",
+        }.get(sort_intent or "", "")
+        prompt = (
+            f"{_GEMINI_SYSTEM}\n\nLịch sử gần đây:\n{history}\n\n"
+            f"Sản phẩm tìm được (CHỈ dùng các mẫu này):\n{catalog}\n\n"
+            f"{sort_note}\n\nKhách vừa nhắn: \"{request.message.text.strip()}\"\n\n"
+            "Viết câu trả lời tư vấn tự nhiên (2-5 câu):"
+        )
+        model = os.getenv("GEMINI_TEXT_MODEL", os.getenv("GEMINI_VISION_MODEL", "gemini-2.5-flash"))
+        response = client.models.generate_content(
+            model=model,
+            contents=[prompt],
+            config={"temperature": 0.6, "max_output_tokens": 500},
+        )
+        reply = (getattr(response, "text", "") or "").strip()
+        return reply or None
+    except Exception as exc:  # noqa: BLE001
+        print(f"[WARN] Gemini reply fallback error: {type(exc).__name__}: {exc}")
+        return None
 
 
 def _invoke_agent_reply(request: ChatRequest) -> tuple[str | None, str | None]:
     if os.getenv("AI_DISABLE_AGENT", "").lower() in {"1", "true", "yes"}:
         return None, "agent disabled by AI_DISABLE_AGENT"
-    if not _has_real_deepseek_key():
-        return None, "DEEPSEEK_API_KEY is not configured"
+    if not _has_real_openai_key():
+        return None, "OPENAI_API_KEY is not configured"
 
     graph = _get_agent_graph()
     if graph is None:
@@ -526,8 +747,11 @@ def _invoke_agent_reply(request: ChatRequest) -> tuple[str | None, str | None]:
 
 def _with_low_confidence_handoff(data: dict, request: ChatRequest) -> dict:
     rules = request.businessRules
+    debug_intent = data.get("debug", {}).get("intent")
     if (
         not data.get("handoff")
+        and debug_intent not in {"GENERAL_CHAT", "EMPTY_MESSAGE"}
+        and not data.get("retrievedProducts")  # đã có sản phẩm gợi ý thì cứ tư vấn, không handoff vì "thiếu tự tin"
         and rules.handoffWhenLowConfidence
         and float(data.get("confidence", 0.0)) < rules.minConfidence
     ):
@@ -538,6 +762,114 @@ def _with_low_confidence_handoff(data: dict, request: ChatRequest) -> dict:
         debug = data.setdefault("debug", {})
         debug["lowConfidenceThreshold"] = rules.minConfidence
     return data
+
+
+_MODEL_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9\-]{3,}")
+
+
+def _distinctive_tokens(name: str) -> list[str]:
+    """Lấy các 'mã model' đặc trưng từ tên sản phẩm (vd F-LSA10VN, SHD7346, P16R1)."""
+    tokens: list[str] = []
+    for tok in _MODEL_TOKEN_RE.findall(name or ""):
+        has_alpha = any(c.isalpha() for c in tok)
+        has_digit = any(c.isdigit() for c in tok)
+        if "-" in tok or (len(tok) >= 5 and has_alpha and has_digit):
+            tokens.append(tok.upper())
+    return tokens
+
+
+def _products_mentioned_in_reply(reply: str, products: list) -> list:
+    """Các sản phẩm trong KB mà câu trả lời THỰC SỰ nhắc tới (theo mã model hoặc mã SP),
+    đúng thứ tự xuất hiện — để product cards khớp với nội dung AI nói."""
+    if not reply:
+        return []
+    upper = reply.upper()
+    found: list[tuple[int, Any]] = []
+    seen: set[str] = set()
+    for product in products:
+        if not product.productCode or product.productCode in seen:
+            continue
+        positions = [upper.find(tok) for tok in _distinctive_tokens(product.name) if tok in upper]
+        if product.productCode.upper() in upper:
+            positions.append(upper.find(product.productCode.upper()))
+        if positions:
+            found.append((min(positions), product))
+            seen.add(product.productCode)
+    found.sort(key=lambda item: item[0])
+    return [product for _, product in found]
+
+
+_PRICE_WORDS = {
+    "duoi", "tren", "trieu", "tr", "cu", "k", "nghin", "ngan", "tam", "khoang",
+    "gia", "co", "ma", "gan", "hon", "re", "mac", "tien", "vnd", "dong", "muc",
+    "chi", "qua", "toi", "khong", "tro", "xuong", "tu", "den", "thap", "chua",
+    "it", "nhat", "da",
+}
+
+
+def _has_product_tokens(text: str) -> bool:
+    return any(
+        not tok.isdigit() and tok not in _PRICE_WORDS
+        for tok in meaningful_query_tokens(text)
+    )
+
+
+def _fallback_query(request: ChatRequest, text: str) -> str:
+    """Khi LLM lỗi: nếu câu hiện tại chỉ là tinh chỉnh giá (không có từ khoá sản phẩm),
+    mượn ngữ cảnh từ tin nhắn khách gần nhất có sản phẩm để giữ đúng danh mục."""
+    if _has_product_tokens(text):
+        return text
+    for item in reversed(request.conversationHistory):
+        if item.role == "customer" and _has_product_tokens(item.content):
+            return f"{item.content} {text}"
+    return text
+
+
+def _recent_customer_text(request: ChatRequest, current: str, turns: int = 8) -> str:
+    parts = [
+        item.content
+        for item in request.conversationHistory[-turns:]
+        if item.role == "customer" and item.content.strip() and not item.content.startswith("[")
+    ]
+    parts.append(current)
+    return " ".join(parts)
+
+
+def _missing_slots(request: ChatRequest, text: str) -> tuple[list[str], str]:
+    """(Fallback khi không có LLM) Thiếu slot nào: 'type' / 'price'. Kèm ví dụ loại con."""
+    context = _recent_customer_text(request, text)
+    price_min, price_max = parse_price_constraint(context)
+    has_price = price_min is not None or price_max is not None
+    category = detect_category(context)
+    type_ok = category is not None and (category not in CATEGORY_SUBTYPES or has_subtype(context, category))
+    missing: list[str] = []
+    if not type_ok:
+        missing.append("type")
+    if not has_price:
+        missing.append("price")
+    examples = CATEGORY_SUBTYPES.get(category or "", {}).get("examples", "")
+    return missing, examples
+
+
+def _clarify_template(missing: list[str], examples: str) -> str:
+    if "type" in missing:
+        if examples:
+            return f"Dạ mình cần loại nào ạ? Ví dụ: {examples}.\nMình cho em xin tầm giá mong muốn nữa để em lọc cho đúng nhé?"
+        return (
+            "Dạ mình đang cần sản phẩm gì ạ (nồi cơm, quạt, máy hút bụi...)?\n"
+            "Và tầm giá khoảng bao nhiêu để em chọn mẫu hợp nhất ạ?"
+        )
+    return "Dạ mình muốn tầm giá khoảng bao nhiêu ạ?\nEm lọc mẫu hợp túi tiền nhất cho mình nha 😊"
+
+
+def _split_bubbles(reply: str, max_bubbles: int = 6) -> list[str]:
+    """Tách câu trả lời thành 'bong bóng' theo ĐOẠN (ngăn bằng dòng trống). Giữ nguyên xuống
+    dòng đơn trong mỗi đoạn -> cả danh sách sản phẩm nằm gọn trong MỘT tin, không vụn từng dòng."""
+    text = (reply or "").strip()
+    if not text:
+        return []
+    segs = [s.strip() for s in re.split(r"\n[ \t]*\n+", text) if s.strip()]
+    return segs[:max_bubbles] if segs else [text]
 
 
 def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
@@ -560,48 +892,81 @@ def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
         }
         return _with_low_confidence_handoff(data, request)
 
-    if _is_general_chat_message(text):
-        return {
-            "reply": _general_chat_reply(text),
-            "confidence": 0.95,
-            "handoff": False,
-            "handoffReason": None,
-            "tags": [],
-            "retrievedProducts": [],
-            "debug": {
-                "intent": "GENERAL_CHAT",
-                "model": "local-general-chat-router",
-                "latencyMs": int((perf_counter() - started) * 1000),
-            },
-        }
-
     # Số điện thoại là THỰC THỂ (regex), không phải keyword ý định — giữ lại.
-    if request.businessRules.handoffWhenPhoneDetected and PHONE_RE.search(text):
+    if request.businessRules.handoffWhenPhoneDetected and extracted_phone:
         classification = IntentClassification(
             intent="CUSTOMER_PHONE",
             confidence=0.98,
             reason="Phone number entity detected.",
         )
         phone_hits = _meaningful_hits(text, kb.search(text, limit=4))
-        return _handoff_data("CUSTOMER_PHONE", request, phone_hits, classification, started)
+        return _handoff_data(
+            "CUSTOMER_PHONE", request, phone_hits, classification, started, extracted_phone=extracted_phone
+        )
+
+    small_talk = _is_small_talk(text)
+
+    # Ràng buộc GIÁ (entity) — áp dụng kể cả khi LLM lỗi (vd khách nói "dưới 1 triệu").
+    price_min, price_max = parse_price_constraint(text)
 
     # Truy hồi thô làm ngữ cảnh cho LLM phân loại.
-    raw_hits = _meaningful_hits(text, kb.search(text, limit=4))
+    raw_hits = _meaningful_hits(text, kb.search(text, limit=8, min_price=price_min, max_price=price_max))
 
     # FULL-LLM intent: hiểu cả viết tắt / tiếng lóng / không dấu (không còn keyword gate).
     classification = _classify_intent_with_llm(request, raw_hits)
     final_intent = classification.intent
+    if classification.model:
+        print(f"[INFO] Intent classified by {classification.model}: {final_intent} (confidence {classification.confidence:.2f})")
+    elif classification.error:
+        print(f"[WARN] Intent classification failed: {classification.error}")
 
-    # Truy hồi cuối dùng searchQuery LLM đã làm sạch (nếu có) để khớp dù khách viết tắt.
-    if classification.search_query:
-        hits = _meaningful_hits(classification.search_query, kb.search(classification.search_query, limit=4))
-        if not hits:
-            hits = raw_hits
-    else:
+    # Câu tìm kiếm: ưu tiên searchQuery LLM; nếu LLM lỗi thì mượn ngữ cảnh tin khách gần nhất.
+    query_for_search = classification.search_query or _fallback_query(request, text)
+    hits = _meaningful_hits(
+        query_for_search,
+        kb.search(query_for_search, limit=8, min_price=price_min, max_price=price_max),
+    )
+    if not hits:
         hits = raw_hits
 
+    if small_talk:
+        if final_intent != "GENERAL_CHAT":
+            classification = IntentClassification(
+                intent="GENERAL_CHAT",
+                confidence=max(classification.confidence, 0.92),
+                reason=f"Small-talk guard overrode classifier intent {final_intent}. {classification.reason}".strip(),
+                model=classification.model,
+                error=classification.error,
+                search_query="",
+            )
+            final_intent = classification.intent
+        hits = []
+
+    budget_guard_applied = False
+    price_budget_only = _is_budget_filter_text(text, price_min, price_max)
+    if price_budget_only and final_intent in {"PRICE_NEGOTIATION", "OUT_OF_KB", "GENERAL_CHAT"}:
+        has_product_context = bool(hits) or any(
+            item.role == "customer" and _has_product_tokens(item.content)
+            for item in request.conversationHistory[-8:]
+        )
+        classification = IntentClassification(
+            intent="PRODUCT_SEARCH" if has_product_context else "GENERAL_CHAT",
+            confidence=max(classification.confidence, 0.82),
+            reason=(
+                f"Budget constraint guard overrode classifier intent {final_intent}; "
+                "the message is a price-only refinement under the intent routing skill."
+            ),
+            model=classification.model,
+            error=classification.error,
+            search_query=query_for_search,
+        )
+        final_intent = classification.intent
+        budget_guard_applied = True
+
     if final_intent == "CUSTOMER_PHONE" and request.businessRules.handoffWhenPhoneDetected:
-        return _handoff_data("CUSTOMER_PHONE", request, hits, classification, started)
+        return _handoff_data(
+            "CUSTOMER_PHONE", request, hits, classification, started, extracted_phone=extracted_phone
+        )
     if final_intent in {"COMPLAINT", "ASK_HUMAN"}:
         return _handoff_data(final_intent, request, hits, classification, started)
     if final_intent == "ORDER_INTENT":
@@ -612,9 +977,60 @@ def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
         return _handoff_data("OUT_OF_KB", request, [], classification, started)
 
     product_question = final_intent == "PRODUCT_SEARCH" or bool(hits)
-    fallback_reply = _reply_for_hits(hits) if product_question else _general_reply()
-    agent_reply, agent_error = _invoke_agent_reply(request)
-    reply = agent_reply or fallback_reply
+
+    # Hiểu yêu cầu XẾP HẠNG (rẻ nhất / giảm sâu nhất / đắt nhất) -> sắp lại hits.
+    sort_intent = parse_sort_intent(text)
+    if sort_intent and hits:
+        hits = _sorted_hits(hits, sort_intent)
+
+    # OpenAI timeout/không kết nối được -> bỏ qua agent OpenAI, tránh chờ đợi vô ích.
+    openai_classify_down = bool(classification.error) and any(
+        s in classification.error for s in ("Timeout", "timed out", "Connect", "Max retries", "ConnectionError")
+    )
+
+    llm_reply: str | None = None
+    agent_error: str | None = None
+    reply_source = "local-template"
+    if not openai_classify_down:
+        llm_reply, agent_error = _invoke_agent_reply(request)
+        if llm_reply:
+            reply_source = "openai-agent"
+        elif agent_error:
+            print(f"[WARN] OpenAI agent failed: {agent_error}")
+
+    # Gemini text fallback is now OPT-IN (AI_GEMINI_TEXT_FALLBACK). Without it, OpenAI failures
+    # surface as handoffs/local templates instead of silently switching to Gemini.
+    if not llm_reply and product_question and GEMINI_TEXT_FALLBACK_ENABLED:
+        llm_reply = _gemini_reply(request, hits, sort_intent)
+        if llm_reply:
+            reply_source = "gemini-fallback"
+            print("[WARN] Falling back to Gemini for text reply (AI_GEMINI_TEXT_FALLBACK is enabled).")
+    elif not llm_reply and product_question and agent_error:
+        print("[INFO] Gemini text fallback is disabled; using local template/handoff after OpenAI failure.")
+
+    if llm_reply:
+        reply = llm_reply
+        # Cards BÁM theo nội dung LLM: hỏi lại / nói chung (không nêu mẫu) -> KHÔNG show card.
+        mentioned = _products_mentioned_in_reply(llm_reply, kb.products)
+        if mentioned:
+            hits = [SearchHit(product=product, score=8.0) for product in mentioned[:3]]
+        elif budget_guard_applied or (price_budget_only and product_question):
+            hits = hits[:3]
+        else:
+            hits = []
+    elif product_question:
+        # Không có LLM: cần đủ slot (loại + giá) mới liệt kê; thiếu thì hỏi lại (không show card).
+        missing, examples = _missing_slots(request, text)
+        if missing:
+            reply = _clarify_template(missing, examples)
+            reply_source = "slot-clarify"
+            hits = []
+        else:
+            reply = _reply_for_hits(hits, sort_intent)
+    else:
+        reply = _small_talk_reply(text) if small_talk else _general_reply()
+        hits = []
+
     confidence = max(kb.confidence_for_hits(hits), classification.confidence) if hits else classification.confidence
 
     debug = _intent_debug(classification)
@@ -622,7 +1038,8 @@ def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
         {
             "intent": "PRODUCT_SEARCH" if product_question else "GENERAL_CHAT",
             "retrievalQuery": text,
-            "model": FALLBACK_MODEL_NAME if agent_reply else LOCAL_MODEL_NAME,
+            "model": reply_source,
+            "sortIntent": sort_intent,
             "latencyMs": int((perf_counter() - started) * 1000),
         }
     )
@@ -638,6 +1055,7 @@ def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
     if agent_error:
         data["debug"]["agentFallbackReason"] = agent_error
 
+    print(f"[INFO] Reply source: {reply_source} (intent: {final_intent}, latency: {debug['latencyMs']}ms)")
     return _with_low_confidence_handoff(data, request)
 
 
@@ -871,10 +1289,10 @@ def _create_product_kb() -> ProductKB:
                 express_base_url=os.getenv("EXPRESS_PUBLIC_BASE_URL", "http://localhost:4000"),
                 public_base_url=os.getenv("AI_PUBLIC_BASE_URL", "http://127.0.0.1:8000"),
             )
-            print(f"ProductKB using shared Postgres: {len(kb.products)} products.")
+            print(f"✅ ProductKB dùng Postgres chung: {len(kb.products)} sản phẩm.")
             return kb
         except Exception as exc:
-            print(f"Warning: could not connect to Postgres ({type(exc).__name__}: {exc}); falling back to JSON KB.")
+            print(f"⚠️ Không kết nối được Postgres ({type(exc).__name__}: {exc}); tạm dùng JSON KB.")
 
     return ProductKB(
         store_path=_backend_path_from_env("PRODUCT_KB_JSON", BASE_DIR / "data" / "products_kb.json"),
@@ -904,6 +1322,7 @@ def create_app(kb: ProductKB | None = None) -> FastAPI:
 
     app.state.kb = kb or _create_product_kb()
     agent_tools._product_kb = app.state.kb
+    _log_ai_config()
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -921,7 +1340,15 @@ def create_app(kb: ProductKB | None = None) -> FastAPI:
 
     @app.get("/health")
     async def health() -> dict:
-        return {"status": "ok", "service": SERVICE_NAME, "version": SERVICE_VERSION}
+        return {
+            "status": "ok",
+            "service": SERVICE_NAME,
+            "version": SERVICE_VERSION,
+            "openaiEnabled": _has_real_openai_key(),
+            "geminiEnabled": _has_real_gemini_key(),
+            "geminiTextFallbackEnabled": GEMINI_TEXT_FALLBACK_ENABLED,
+            "agentDisabled": os.getenv("AI_DISABLE_AGENT", "").lower() in {"1", "true", "yes"},
+        }
 
     @app.post("/v1/kb/products/sync")
     async def sync_products(request: SyncRequest, _: None = Depends(require_auth)) -> dict:
@@ -932,7 +1359,9 @@ def create_app(kb: ProductKB | None = None) -> FastAPI:
 
     @app.post("/v1/chat")
     async def chat(request: ChatRequest, _: None = Depends(require_auth)) -> dict:
-        return _success(_chat_data(request, app.state.kb))
+        data = _chat_data(request, app.state.kb)
+        data["replies"] = _split_bubbles(data.get("reply", ""))
+        return _success(data)
 
     @app.post("/v1/chat/image")
     async def chat_image(
@@ -949,7 +1378,9 @@ def create_app(kb: ProductKB | None = None) -> FastAPI:
         try:
             temp_path = await _save_upload_to_temp(image)
             request = _chat_request_from_form(conversationId, customer, channel, text, conversationHistory, businessRules)
-            return _success(_image_chat_data(request, app.state.kb, temp_path))
+            data = _image_chat_data(request, app.state.kb, temp_path)
+            data["replies"] = _split_bubbles(data.get("reply", ""))
+            return _success(data)
         finally:
             if temp_path and temp_path.exists():
                 try:
