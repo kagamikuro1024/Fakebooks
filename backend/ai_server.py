@@ -406,6 +406,17 @@ def _handoff_message(reason: str) -> tuple[str, list[str]]:
     return "Dạ hiện em chưa tìm thấy sản phẩm phù hợp trong dữ liệu của shop. Em sẽ chuyển tư vấn viên kiểm tra thêm giúp mình ạ.", ["Ngoài dữ liệu"]
 
 
+def _extract_phone(text: str) -> str | None:
+    """Tách số điện thoại khách gửi, bỏ qua dấu cách / . / - / ngoặc khu vực."""
+    # Chuẩn hóa mã vùng dạng (028), (0234)... thành 028..., 0234... để regex dễ bắt.
+    normalized = re.sub(r"\((0\d{1,2})\)", r"\1", text)
+    match = PHONE_RE.search(normalized)
+    if not match:
+        return None
+    # Trả về dạng sạch, giữ +84/84/0 để nhân viên đọc được.
+    return re.sub(r"[\s.\-]", "", match.group(0))
+
+
 def _handoff_data(
     reason: str,
     request: ChatRequest,
@@ -413,6 +424,7 @@ def _handoff_data(
     classification: IntentClassification,
     started: float,
     model: str = LOCAL_MODEL_NAME,
+    extracted_phone: str | None = None,
 ) -> dict:
     reply, tags = _handoff_message(reason)
     debug = _intent_debug(classification)
@@ -426,6 +438,8 @@ def _handoff_data(
             "phoneDetected": reason == "CUSTOMER_PHONE",
         }
     )
+    if extracted_phone:
+        debug["extractedPhone"] = extracted_phone
     return {
         "reply": reply,
         "confidence": max(classification.confidence, 0.66),
@@ -756,15 +770,19 @@ def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
         }
         return _with_low_confidence_handoff(data, request)
 
+    extracted_phone = _extract_phone(text)
+
     # Số điện thoại là THỰC THỂ (regex), không phải keyword ý định — giữ lại.
-    if request.businessRules.handoffWhenPhoneDetected and PHONE_RE.search(text):
+    if request.businessRules.handoffWhenPhoneDetected and extracted_phone:
         classification = IntentClassification(
             intent="CUSTOMER_PHONE",
             confidence=0.98,
             reason="Phone number entity detected.",
         )
         phone_hits = _meaningful_hits(text, kb.search(text, limit=4))
-        return _handoff_data("CUSTOMER_PHONE", request, phone_hits, classification, started)
+        return _handoff_data(
+            "CUSTOMER_PHONE", request, phone_hits, classification, started, extracted_phone=extracted_phone
+        )
 
     # Ràng buộc GIÁ (entity) — áp dụng kể cả khi LLM lỗi (vd khách nói "dưới 1 triệu").
     price_min, price_max = parse_price_constraint(text)
@@ -786,7 +804,9 @@ def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
         hits = raw_hits
 
     if final_intent == "CUSTOMER_PHONE" and request.businessRules.handoffWhenPhoneDetected:
-        return _handoff_data("CUSTOMER_PHONE", request, hits, classification, started)
+        return _handoff_data(
+            "CUSTOMER_PHONE", request, hits, classification, started, extracted_phone=extracted_phone
+        )
     if final_intent in {"COMPLAINT", "ASK_HUMAN"}:
         return _handoff_data(final_intent, request, hits, classification, started)
     if final_intent == "ORDER_INTENT":
