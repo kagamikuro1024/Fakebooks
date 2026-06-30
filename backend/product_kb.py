@@ -102,7 +102,10 @@ def meaningful_query_tokens(text: str | None) -> list[str]:
 
 # ── Trích ràng buộc GIÁ (entity, không phải keyword ý định) ──
 _PRICE_UNIT_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*(trieu|tr|cu|nghin|ngan|k)?")
-_MAX_HINT = ("duoi", "thap hon", "khong qua", "toi da", "re hon", "chua toi", "chua den", "it hon", "khong toi")
+_MAX_HINT = (
+    "duoi", "thap hon", "khong qua", "toi da", "re hon", "chua toi", "chua den",
+    "it hon", "khong toi", "tro xuong", "xuong",
+)
 _MIN_HINT = ("tren", "cao hon", "hon", "toi thieu", "it nhat", "tu", "cao cap hon")
 _MID_HINT = ("tam", "khoang", "gan", "co tam")
 

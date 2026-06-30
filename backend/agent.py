@@ -4,20 +4,40 @@ from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
 from langgraph.types import RetryPolicy
 from langgraph.prebuilt import ToolNode, tools_condition
-from langchain_deepseek import ChatDeepSeek
+from langchain_openai import ChatOpenAI
 from langchain_core.messages import SystemMessage
 from tools import identify_product_from_image, search_products
 from dotenv import load_dotenv
 from pathlib import Path
 import os
+import sys
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
+LLM_SKILLS_DIR = BASE_DIR / "llm_skills"
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+
+def _load_llm_skill(filename: str) -> str:
+    try:
+        return (LLM_SKILLS_DIR / filename).read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        print(f"[WARN] Could not load LLM skill {filename}: {exc}")
+        return ""
 
 
 # 1. Đọc System Prompt
 with open(BASE_DIR / "system_prompt.txt", "r", encoding="utf-8") as f:
-    SYSTEM_PROMPT = f.read()
+    SYSTEM_PROMPT = (
+        f.read()
+        + "\n\n<sales_conversation_skill>\n"
+        + _load_llm_skill("sales_conversation.md")
+        + "\n</sales_conversation_skill>\n"
+    )
 
 # 2. Khai báo State
 class AgentState(TypedDict):
@@ -25,7 +45,11 @@ class AgentState(TypedDict):
 
 # 3. Khởi tạo LLM và Tools
 tools_list = [search_products, identify_product_from_image]
-llm = ChatDeepSeek(model=os.getenv("DEEPSEEK_MODEL"))
+llm = ChatOpenAI(
+    model=os.getenv("OPENAI_MODEL", "gpt-4.1-nano"),
+    api_key=os.getenv("OPENAI_API_KEY"),
+    base_url=os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1"),
+)
 llm_with_tools = llm.bind_tools(tools_list)
 
 # 4. Agent Node
@@ -38,9 +62,9 @@ def agent_node(state: AgentState):
     # === LOGGING ===
     if response.tool_calls:
         for tc in response.tool_calls:
-            print(f"Gọi tool: {tc['name']}({tc['args']})")
+            print(f"Tool call: {tc['name']}({tc['args']})")
     else:
-        print(f"Trả lời trực tiếp")
+        print(f"Direct reply")
         
     return {"messages": [response]}
 
@@ -64,8 +88,8 @@ graph = builder.compile()
 # 6. Chat loop
 if __name__ == "__main__":
     print("=" * 60)
-    print("SalesBot - Trợ lý Bán hàng Thông minh")
-    print(" Gõ 'quit' để thoát")
+    print("SalesBot - Smart Sales Assistant")
+    print(" Type 'quit' to exit")
     print("=" * 60)
     conversation_messages = []
     
@@ -74,7 +98,7 @@ if __name__ == "__main__":
         if user_input.lower() in ("quit", "exit", "q"):
             break
             
-        print("\nSalesBot đang suy nghĩ...")
+        print("\nSalesBot is thinking...")
         result = graph.invoke(
             {"messages": conversation_messages + [("human", user_input)]}
         )

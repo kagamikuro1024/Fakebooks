@@ -66,11 +66,11 @@ Sau đó **kiểm tra key** trong `backend/.env`:
 ```env
 DEEPSEEK_API_KEY=...        # bắt buộc cho tư vấn text
 GEMINI_API_KEY=...          # bắt buộc cho nhận diện ảnh
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/fakebook_ai?schema=public
+DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/fakebook_ai?schema=public
 AI_API_KEY=dev-shared-key   # PHẢI trùng apps/api/.env
 ```
 
-> `apps/api/.env` đã đặt `AI_MODE=live`, `AI_BASE_URL=http://localhost:8000`, `AI_API_KEY=dev-shared-key`. Hai giá trị `AI_API_KEY` ở 2 file phải khớp nhau.
+> `apps/api/.env` đã đặt `AI_MODE=live`, `AI_BASE_URL=http://127.0.0.1:8000`, `AI_API_KEY=dev-shared-key`. Hai giá trị `AI_API_KEY` ở 2 file phải khớp nhau.
 
 ---
 
@@ -88,7 +88,7 @@ Chạy lẻ nếu cần: `pnpm db:up` · `pnpm --filter api dev` · `pnpm --filt
 
 ## 5. Nạp dữ liệu sản phẩm (bắt buộc trước khi demo)
 
-1. Mở **CRM**: <http://localhost:5173/products>
+1. Mở **CRM**: <http://127.0.0.1:5173/products>
 2. **Upload Excel** (`Upload Excel`): nạp file sản phẩm. Để đủ 60 sản phẩm, import cả 2 file:
    - `backend/raw_data/gia_dung_0031_0060_anh_nhung.xlsx` (có sẵn)
    - `gia_dung_0001_0030_anh_nhung.xlsx` (file mẫu giai đoạn 1 — đặt vào nếu muốn đủ 60)
@@ -147,7 +147,7 @@ FakeFb/
 - **Postgres không lên**: bật Docker Desktop, rồi `pnpm db:up`.
 - **Port bận**: đổi cổng tương ứng (web 5173 / api 4000 / ai 8000 / db 5432).
 - **Muốn chạy không cần AI core**: đặt `AI_MODE=mock` trong `apps/api/.env` — luồng chat vẫn chạy bằng mock.
-- **CORS**: `CORS_ORIGINS` trong `backend/.env` phải gồm `http://localhost:5173`.
+- **CORS**: `CORS_ORIGINS` trong `backend/.env` phải gồm `http://127.0.0.1:5173`.
 - **Sau khi gỡ/đổi dependency**: chạy lại `pnpm install` (và `pnpm ai:reindex` nếu liên quan ảnh).
 
 ---
