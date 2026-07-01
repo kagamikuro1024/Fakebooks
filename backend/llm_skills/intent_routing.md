@@ -54,6 +54,25 @@ Also use PRODUCT_SEARCH for contextual comparison/follow-up questions when recen
 
 These questions depend on last recommended products or focused product context; do not classify them as GENERAL_CHAT or OUT_OF_KB.
 
+### Product ranking
+Ranking questions are PRODUCT_SEARCH, not PRICE_NEGOTIATION and not OUT_OF_KB.
+
+Set `sortBy` according to the customer's requested ranking:
+- `cheapest`: cheapest / lowest price / rẻ nhất / giá thấp nhất.
+- `most_expensive`: most expensive / highest price / premium / đắt nhất / mắc nhất / cao cấp nhất.
+- `biggest_discount`: biggest discount / best deal / giảm sâu nhất / khuyến mãi nhất / ưu đãi nhất.
+
+If the customer gives a category, keep it in `searchQuery`.
+Examples:
+- "nồi cơm đắt nhất" -> intent PRODUCT_SEARCH, searchQuery `nồi cơm`, sortBy `most_expensive`
+- "quạt rẻ nhất" -> intent PRODUCT_SEARCH, searchQuery `quạt`, sortBy `cheapest`
+- "máy xay giảm sâu nhất" -> intent PRODUCT_SEARCH, searchQuery `máy xay`, sortBy `biggest_discount`
+
+If the customer asks across the whole catalog, use a broad catalog query and still set `sortBy`.
+Examples:
+- "most expensive product" -> intent PRODUCT_SEARCH, searchQuery `đồ gia dụng`, sortBy `most_expensive`
+- "sản phẩm đắt nhất shop" -> intent PRODUCT_SEARCH, searchQuery `đồ gia dụng`, sortBy `most_expensive`
+
 ### Out of knowledge base
 Use OUT_OF_KB only when the message asks for product/shop information and the matching products are empty or clearly unrelated. Do not use OUT_OF_KB for greetings, thanks, or budget refinements that can use conversation history.
 
@@ -69,3 +88,5 @@ Examples:
 - history: "quạt cây"; message: "tầm 1 triệu" -> `quạt cây tầm 1 triệu`
 
 If the message is negotiation, complaint, human request, phone number, or pure small talk, use an empty `searchQuery`.
+
+For ranking questions, always set `sortBy` to one of `cheapest`, `most_expensive`, or `biggest_discount`. For all other messages, set `sortBy` to null.
