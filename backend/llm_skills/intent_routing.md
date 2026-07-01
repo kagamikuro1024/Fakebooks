@@ -29,6 +29,19 @@ Examples:
 - "shop có giá tốt hơn không"
 - "bên khác bán rẻ hơn, match giá được không"
 
+### Order intent
+Use ORDER_INTENT when the customer wants to buy, place, confirm, ship, or close an order. This includes slang and confirmation words like "chốt", "oke chốt", "chốt đơn", "mua", "đặt", "lấy".
+
+Examples:
+- "oke chốt"
+- "chốt đơn cho mình"
+- "lấy cho anh cái này"
+- "cho mình đặt con này nhé"
+- "chốt con toshiba nha"
+- "giao cho em cái quạt"
+- "mua cái này"
+- "chốt nha shop"
+
 ### Product search
 Use PRODUCT_SEARCH when the customer asks for recommendations, product availability, price, specs, warranty, stock, or narrows filters such as brand, size, budget, capacity, or product type.
 
