@@ -78,6 +78,11 @@ Use this stage when the customer asks:
 
 If there are last recommended products, compare within that set first. Do not search a fresh unrelated list unless the old set is missing or clearly irrelevant.
 
+When calling `search_products` for ranking, pass `sort_by`:
+- `cheapest` for cheapest / rẻ nhất / giá thấp nhất.
+- `most_expensive` for most expensive / đắt nhất / mắc nhất / cao cấp nhất.
+- `biggest_discount` for biggest discount / giảm sâu nhất / khuyến mãi nhất.
+
 For discount comparisons:
 - `discount_amount = price - finalPrice`
 - `discount_percent = discount_amount / price * 100`
