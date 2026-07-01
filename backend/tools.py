@@ -1,6 +1,12 @@
 from langchain_core.tools import tool
 from image_search import ProductImageSearcher
-from product_kb import IN_STOCK_STATUS, ProductKB, format_vnd
+from product_kb import (
+    IN_STOCK_STATUS,
+    ProductKB,
+    SearchHit,
+    format_vnd,
+    meaningful_query_tokens,
+)
 from pathlib import Path
 import json
 import os
@@ -10,6 +16,17 @@ import re
 # Lazy-loaded singleton so the tool doesn't pay the pHash cost on every import
 _image_searcher: "ProductImageSearcher | None" = None
 _product_kb: "ProductKB | None" = None
+_SORT_BY_VALUES = {"biggest_discount", "cheapest", "most_expensive"}
+_GENERIC_SORT_TOKENS = {
+    "san", "pham", "mau", "hang", "loai", "cai", "nao",
+    "product", "products", "item", "items", "which", "what",
+    "gia", "re", "dat", "mac", "cao", "cap", "xin", "nhat",
+    "most", "least", "expensive", "highest", "priced", "price", "premium",
+    "priciest", "cheapest", "lowest", "cheap", "affordable",
+    "discount", "deal", "sale", "best", "biggest",
+    "dung", "home", "household", "appliance", "appliances", "catalog", "all", "store",
+    "giam", "sau", "nhieu", "manh", "soc", "khuyen", "mai", "uu", "dai",
+}
 
 
 def _get_product_kb() -> ProductKB:
@@ -23,12 +40,63 @@ def _get_product_kb() -> ProductKB:
     return _product_kb
 
 
+def _discount_pct(product) -> int:
+    if product.price and product.finalPrice and product.price > 0 and product.finalPrice < product.price:
+        return round((product.price - product.finalPrice) / product.price * 100)
+    return 0
+
+
+def _discount_amount(product) -> int:
+    if product.price and product.finalPrice and product.price > product.finalPrice:
+        return int(product.price - product.finalPrice)
+    return 0
+
+
+def _sort_hits(hits: list[SearchHit], sort_by: str | None) -> list[SearchHit]:
+    if sort_by == "biggest_discount":
+        return sorted(hits, key=lambda h: (_discount_pct(h.product), _discount_amount(h.product)), reverse=True)
+    if sort_by == "cheapest":
+        return sorted(hits, key=lambda h: (h.product.finalPrice or h.product.price or 10**18))
+    if sort_by == "most_expensive":
+        return sorted(hits, key=lambda h: (h.product.finalPrice or h.product.price or 0), reverse=True)
+    return hits
+
+
+def _has_specific_product_query(query: str) -> bool:
+    return any(
+        not token.isdigit() and token not in _GENERIC_SORT_TOKENS
+        for token in meaningful_query_tokens(query)
+    )
+
+
+def _catalog_ranked_hits(
+    kb: ProductKB,
+    sort_by: str,
+    limit: int,
+    min_price: int | None = None,
+    max_price: int | None = None,
+) -> list[SearchHit]:
+    hits: list[SearchHit] = []
+    for product in kb.products:
+        effective_price = product.finalPrice or product.price
+        if not effective_price:
+            continue
+        if max_price is not None and effective_price > max_price:
+            continue
+        if min_price is not None and effective_price < min_price:
+            continue
+        score = 8.25 if product.status == IN_STOCK_STATUS else 8.0
+        hits.append(SearchHit(product=product, score=score))
+    return _sort_hits(hits, sort_by)[:limit]
+
+
 @tool
 def search_products(
     query: str,
     limit: int = 5,
     max_price: int | None = None,
     min_price: int | None = None,
+    sort_by: str | None = None,
 ) -> str:
     """
     Tìm sản phẩm gia dụng trong knowledge base của shop.
@@ -39,12 +107,26 @@ def search_products(
     max_price: giá tối đa (VND) khách chấp nhận. Khi khách nêu ngân sách như
                "dưới 1 triệu" hãy truyền max_price=1000000; "tầm 500k" -> 600000.
     min_price: giá tối thiểu (VND) nếu khách yêu cầu (vd "trên 2 triệu" -> 2000000).
+    sort_by: "cheapest", "most_expensive", hoặc "biggest_discount" cho câu hỏi xếp hạng.
 
     Trả về danh sách sản phẩm có mã, tên, giá sau giảm, giá gốc, trạng thái,
     tồn kho, thương hiệu, mô tả ngắn, URL sản phẩm và URL ảnh nếu có.
     """
     kb = _get_product_kb()
-    hits = kb.search(query, limit=max(1, min(limit, 8)), min_price=min_price, max_price=max_price)
+    safe_limit = max(1, min(limit, 8))
+    sort_intent = sort_by if sort_by in _SORT_BY_VALUES else None
+    hits = kb.search(query, limit=safe_limit, min_price=min_price, max_price=max_price)
+    if sort_intent:
+        if not _has_specific_product_query(query):
+            hits = _catalog_ranked_hits(kb, sort_intent, safe_limit, min_price=min_price, max_price=max_price)
+        else:
+            ranked_hits = kb.search(
+                query,
+                limit=max(safe_limit, len(kb.products)),
+                min_price=min_price,
+                max_price=max_price,
+            )
+            hits = _sort_hits(ranked_hits or hits, sort_intent)[:safe_limit]
     if not hits:
         return (
             "Không tìm thấy sản phẩm phù hợp trong dữ liệu hiện có. "
