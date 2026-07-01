@@ -25,7 +25,7 @@ if (db.status !== 0) {
 
 const procs = [];
 function start(name, color, cmd, args, cwd) {
-  const child = spawn(cmd, args, { cwd, env: process.env, shell: isWin });
+  const child = spawn(cmd, args, { cwd, env: { ...process.env, PYTHONUNBUFFERED: '1' }, shell: isWin });
   const tag = `\x1b[${color}m[${name}]\x1b[0m`;
   const pipe = (stream, out) =>
     stream.on('data', (d) =>
