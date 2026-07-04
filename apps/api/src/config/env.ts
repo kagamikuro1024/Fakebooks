@@ -2,8 +2,9 @@ import dotenv from 'dotenv';
 import path from 'path';
 import { z } from 'zod';
 
-// Load environment variables from apps/api/.env (works for ts-node src and compiled dist).
-dotenv.config({ path: path.join(__dirname, '../../.env') });
+// Load environment variables from the single root .env file.
+const ROOT_ENV_PATH = path.join(__dirname, '../../../../.env');
+dotenv.config({ path: ROOT_ENV_PATH, override: true });
 
 const envSchema = z.object({
   DATABASE_URL: z.string().url(),
@@ -16,6 +17,13 @@ const envSchema = z.object({
   AI_IMAGE_TIMEOUT_MS: z.coerce.number().default(60000),
   AI_MIN_CONFIDENCE: z.coerce.number().default(0.65),
   AI_HISTORY_LIMIT: z.coerce.number().default(10),
+  PANCAKE_PAGE_ID: z.coerce.string().optional().default(''),
+  PANCAKE_PAGE_ACCESS_TOKEN: z.string().optional().default(''),
+  PANCAKE_ACCESS_TOKEN: z.string().optional().default(''),
+  PANCAKE_POLLING_ENABLED: z.enum(['true', 'false']).optional().default('false'),
+  PANCAKE_POLL_INTERVAL_MS: z.coerce.number().optional().default(10000),
+  PANCAKE_CHANNEL_NAME: z.string().optional().default('pancake'),
+  PANCAKE_REPLY_ENABLED: z.enum(['true', 'false']).optional().default('true'),
 });
 
 const parsed = envSchema.safeParse(process.env);

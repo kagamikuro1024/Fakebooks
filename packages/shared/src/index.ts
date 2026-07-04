@@ -24,6 +24,7 @@ export type SenderType = 'CUSTOMER' | 'AI' | 'HUMAN' | 'SYSTEM';
 export interface MessageDTO {
   id: string;
   conversationId: string;
+  externalId?: string | null;
   senderType: SenderType;
   content: string;
   messageType: 'text' | 'product_cards' | 'image';
@@ -38,10 +39,12 @@ export interface MessageDTO {
 export interface ConversationDTO {
   id: string;
   fakeUserId: string | null;
+  externalId?: string | null;
   customerName: string | null;
   status: ConversationStatus;
   lastMessage: string | null;
   handoffReason: string | null;
+  metadata?: Record<string, any> | null;
   createdAt: Date | string;
   updatedAt: Date | string;
 }

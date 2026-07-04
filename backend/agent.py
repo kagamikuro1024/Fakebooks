@@ -13,7 +13,8 @@ import os
 import sys
 
 BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
+ROOT_DIR = BASE_DIR.parent
+load_dotenv(ROOT_DIR / ".env", override=True)
 LLM_SKILLS_DIR = BASE_DIR / "llm_skills"
 
 if hasattr(sys.stdout, "reconfigure"):

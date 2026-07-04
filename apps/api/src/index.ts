@@ -7,6 +7,7 @@ import { ok } from './lib/response';
 import { productsRouter } from './modules/products/products.routes';
 import { conversationsRouter, chatRouter } from './modules/conversations/conversations.routes';
 import { logsRouter } from './modules/logs/logs.routes';
+import { startPancakePolling } from './modules/pancake/pancake.service';
 
 const app = express();
 
@@ -33,4 +34,5 @@ app.get('/api/health', (req, res) => {
 
 app.listen(env.PORT, () => {
   console.log(`🚀 API Server running on port ${env.PORT}`);
+  startPancakePolling();
 });

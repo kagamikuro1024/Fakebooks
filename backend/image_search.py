@@ -19,7 +19,9 @@ from google import genai
 from google.genai import types
 from PIL import Image, ImageDraw, ImageOps
 
-load_dotenv()
+BASE_DIR = Path(__file__).resolve().parent
+ROOT_DIR = BASE_DIR.parent
+load_dotenv(ROOT_DIR / ".env", override=True)
 
 EMBED_MODEL = os.getenv("GEMINI_EMBED_MODEL", "gemini-embedding-2")
 VISION_MODEL = os.getenv("GEMINI_VISION_MODEL", "gemini-2.5-flash")

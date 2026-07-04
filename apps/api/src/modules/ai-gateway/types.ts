@@ -21,7 +21,7 @@ export interface ChatRequestPayload {
     id: string;
     name: string;
   };
-  channel: 'fake_facebook';
+  channel: 'fake_facebook' | 'pancake' | string;
   message: {
     id: string;
     text: string;
