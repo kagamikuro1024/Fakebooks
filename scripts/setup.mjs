@@ -21,12 +21,12 @@ function run(cmd, args, cwd) {
   }
 }
 
-function ensureEnv(dir) {
-  const example = join(dir, '.env.example');
-  const env = join(dir, '.env');
+function ensureRootEnv() {
+  const example = join(ROOT, '.env.example');
+  const env = join(ROOT, '.env');
   if (existsSync(example) && !existsSync(env)) {
     copyFileSync(example, env);
-    console.log(`📝 Tạo ${env} từ .env.example — nhớ điền API key.`);
+    console.log('📝 Tạo root .env từ .env.example — nhớ điền API key.');
   }
 }
 
@@ -43,9 +43,8 @@ console.log('=== 1/5 · Cài JS dependencies ===');
 run('pnpm', ['install'], ROOT);
 run('pnpm', ['--filter', '@fakebook/shared', 'build'], ROOT);
 
-console.log('\n=== 2/5 · Chuẩn bị .env ===');
-[ROOT, API, WEB, BACKEND].forEach(ensureEnv);
-[API, WEB].forEach(copyRootEnvIfMissing);
+console.log('\n=== 2/5 · Chuẩn bị root .env ===');
+ensureRootEnv();
 
 console.log('\n=== 3/5 · Postgres (docker) + Prisma migrate + seed ===');
 run('docker', ['compose', 'up', '-d', 'db'], ROOT);

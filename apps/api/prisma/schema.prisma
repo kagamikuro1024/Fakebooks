@@ -35,10 +35,12 @@ model Product {
 model Conversation {
   id            String    @id @default(uuid())
   fakeUserId    String?   @map("fake_user_id")
+  externalId    String?   @map("external_id") // Pancake conversation_id
   customerName  String?   @map("customer_name")
   status        String    @default("BOT") // BOT | HUMAN | PAUSED
   lastMessage   String?   @map("last_message")
   handoffReason String?   @map("handoff_reason")
+  metadata      Json?     @map("metadata") // e.g. { lastProcessedPancakeMessageId, pancakePageId }
   messages      Message[]
   aiLogs        AiLog[]
   createdAt     DateTime  @default(now()) @map("created_at")
@@ -51,10 +53,11 @@ model Message {
   id             String       @id @default(uuid())
   conversationId String       @map("conversation_id")
   conversation   Conversation @relation(fields: [conversationId], references: [id])
+  externalId     String?      @map("external_id") // Pancake message id
   senderType     String       @map("sender_type") // CUSTOMER | AI | HUMAN | SYSTEM
   content        String
-  messageType    String       @default("text") @map("message_type") // text | product_cards
-  metadata       Json? // e.g. { products: [...] } for product_cards
+  messageType    String       @default("text") @map("message_type") // text | product_cards | image
+  metadata       Json? // e.g. { products: [...], imageUrl, caption } for product_cards/image
   createdAt      DateTime     @default(now()) @map("created_at")
 
   @@map("messages")

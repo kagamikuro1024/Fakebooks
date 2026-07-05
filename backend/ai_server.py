@@ -19,7 +19,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
+ROOT_DIR = BASE_DIR.parent
+load_dotenv(ROOT_DIR / ".env", override=True)
 LLM_SKILLS_DIR = BASE_DIR / "llm_skills"
 
 os.environ.setdefault("PRODUCT_KB_JSON", str(BASE_DIR / "data" / "products_kb.json"))
@@ -75,9 +76,16 @@ IMAGE_CONFIDENCE_RE = re.compile(r"Độ tin cậy:\s*(high|medium|low)", re.IGN
 IMAGE_SCORE_RE = re.compile(r"score:\s*(\d+(?:\.\d+)?)%", re.IGNORECASE)
 SMALL_TALK_PATTERNS = (
     r"(xin )?chao( shop| ban| em| anh| chi| ad)?",
-    r"(hi|hello|hey|alo|aloo)( shop| ban| em| anh| chi| ad)?",
+    r"(hi|hello|helo|hey|alo|aloo|hii+|hihi+)( shop| ban| em| anh| chi| ad)?",
     r"(shop|em|ad|admin) oi",
     r"(cam on|thanks|thank you|tks|ok|oke|okie|da|vang|uh|um|bye|tam biet)",
+)
+# Safety net: the LLM classifier (gpt-4.1-nano) sometimes misclassifies greetings/short
+# messages as ASK_HUMAN. Only trust ASK_HUMAN when the message contains explicit
+# human-request tokens. normalize_text strips diacritics so we match both forms.
+_HUMAN_REQUEST_RE = re.compile(
+    r"(nhan\s*vien|tu\s*vien|tu\s*van|gap|goi|hotline|staff|human|admin|truc\s*tiep)",
+    re.IGNORECASE,
 )
 # NOTE: Các list cụm-từ-cứng để dò ý định đã được GỠ theo yêu cầu chủ nhà.
 # Ý định khách hàng (đặt hàng, khiếu nại, mặc cả, gặp người, chat chung...) nay
@@ -347,9 +355,12 @@ def _classify_intent_with_llm(request: ChatRequest, hits: list[SearchHit]) -> In
         "Use ORDER_INTENT when the customer wants to buy, place, confirm, ship, or close an order. "
         "Use PRICE_NEGOTIATION only according to the intent routing skill below; a budget filter is not negotiation. "
         "Use COMPLAINT for complaints, returns, defects, bad experiences, refunds, or dissatisfaction. "
-        "Use ASK_HUMAN when the customer asks for a real person, staff, consultant, phone callback, or hotline. "
+        "Use ASK_HUMAN ONLY when the customer explicitly asks to talk to a real person, staff, consultant, phone callback, or hotline "
+        "(e.g. 'gặp nhân viên', 'cho em số điện thoại', 'gọi cho em', 'tư vấn viên hỗ trợ'). "
+        "Greetings (hello, hi, chao, helo) and messages that simply lack a product question are GENERAL_CHAT, NOT ASK_HUMAN. "
+        "Never hand off to human just because the message has no product inquiry. "
         "Use OUT_OF_KB when the message asks for product/shop information but the supplied matchingProducts list is empty or clearly irrelevant, except ranking requests handled by sortBy. "
-        "Use GENERAL_CHAT only for greetings, thanks, small talk, or non-product chat that needs no handoff. "
+        "Use GENERAL_CHAT for greetings, thanks, small talk, or non-product chat that needs no handoff. "
         "CUSTOMER_PHONE is allowed only when the message includes a phone number. "
         "searchQuery: rewrite the customer's product need into a clean Vietnamese search phrase WITH correct diacritics, "
         "expanding abbreviations (e.g. 'co ncd toshiba k' -> 'nồi cơm điện Toshiba'; 'lvs sharp re' -> 'lò vi sóng Sharp'). "
@@ -1047,6 +1058,17 @@ def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
         return _handoff_data(
             "CUSTOMER_PHONE", request, hits, classification, started, extracted_phone=extracted_phone
         )
+    if final_intent == "ASK_HUMAN" and not _HUMAN_REQUEST_RE.search(normalize_text(text)):
+        classification = IntentClassification(
+            intent="GENERAL_CHAT",
+            confidence=max(classification.confidence, 0.85),
+            reason=f"ASK_HUMAN guard: no human-request keyword found; downgraded. {classification.reason}".strip(),
+            model=classification.model,
+            error=classification.error,
+            search_query="",
+        )
+        final_intent = classification.intent
+        print(f"[INFO] ASK_HUMAN guard downgraded to GENERAL_CHAT (no human-request token in message).")
     if final_intent in {"COMPLAINT", "ASK_HUMAN"}:
         return _handoff_data(final_intent, request, hits, classification, started)
     if final_intent == "ORDER_INTENT":

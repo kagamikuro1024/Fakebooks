@@ -10,9 +10,9 @@
     "build": "pnpm --filter @fakebook/shared build && pnpm --filter api build && pnpm --filter web build",
     "db:up": "docker compose up -d db",
     "db:down": "docker compose down",
-    "db:migrate": "pnpm --filter api db:migrate",
-    "db:seed": "pnpm --filter api db:seed",
-    "db:seed:demo": "pnpm --filter api db:seed:demo"
+    "db:migrate": "apps/api/node_modules/.bin/prisma migrate dev --schema apps/api/prisma/schema.prisma",
+    "db:seed": "apps/api/node_modules/.bin/ts-node apps/api/prisma/seed.ts",
+    "db:seed:demo": "apps/api/node_modules/.bin/ts-node apps/api/prisma/seed-demo.ts"
   },
   "devDependencies": {
     "concurrently": "^8.2.2",

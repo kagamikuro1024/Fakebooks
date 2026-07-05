@@ -217,7 +217,7 @@ chatRouter.post('/send', async (req, res) => {
     const aiRequestPayload = {
       conversationId,
       customer: { id: conversation.fakeUserId || 'anonymous', name: conversation.customerName || 'Khách hàng' },
-      channel: 'fake_facebook' as const,
+      channel: env.PANCAKE_CHANNEL_NAME,
       message: { id: customerMsg.id, text: message.trim(), type: 'text' as const, timestamp: customerMsg.createdAt.toISOString() },
       conversationHistory: historyPayload,
       businessRules: {
@@ -347,7 +347,7 @@ chatRouter.post('/send-image', imageUpload.single('image'), async (req, res) => 
     const aiRequestPayload = {
       conversationId,
       customer: { id: conversation.fakeUserId || 'anonymous', name: conversation.customerName || 'Khách hàng' },
-      channel: 'fake_facebook' as const,
+      channel: env.PANCAKE_CHANNEL_NAME,
       message: { id: customerMsg.id, text: caption, type: 'text' as const, timestamp: customerMsg.createdAt.toISOString() },
       conversationHistory: historyPayload,
       businessRules: {

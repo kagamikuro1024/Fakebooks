@@ -27,7 +27,8 @@ import requests
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
+ROOT_DIR = BASE_DIR.parent
+load_dotenv(ROOT_DIR / ".env", override=True)
 
 _IMAGE_EXTS = (".jpeg", ".jpg", ".png", ".webp")
 

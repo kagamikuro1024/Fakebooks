@@ -49,7 +49,7 @@ Mô phỏng một shop bán đồ gia dụng trên **Facebook Messenger giả l�
 - **Node.js ≥ 18** + **pnpm** (`npm i -g pnpm`)
 - **Python ≥ 3.11**
 - **Docker Desktop** (chạy Postgres)
-- **API keys**: DeepSeek (LLM tư vấn/intent) + Google Gemini (nhận diện ảnh). Điền trong `backend/.env`.
+- **API keys**: OpenAI (LLM tư vấn/intent) + Google Gemini (nhận diện ảnh). Điền trong **`.env` ở thư mục gốc** (xem mục 3).
 
 ---
 
@@ -61,16 +61,92 @@ pnpm setup
 
 Lệnh này tự động: cài JS deps → build `packages/shared` → tạo `.env` từ `.env.example` (nếu thiếu) → bật Postgres (docker) → `prisma generate` + `migrate deploy` + seed → tạo `backend/.venv` + `pip install`.
 
-Sau đó **kiểm tra key** trong `backend/.env`:
+### Một file `.env` duy nhất ở thư mục gốc (source of truth)
 
-```env
-DEEPSEEK_API_KEY=...        # bắt buộc cho tư vấn text
-GEMINI_API_KEY=...          # bắt buộc cho nhận diện ảnh
-DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/fakebook_ai?schema=public
-AI_API_KEY=dev-shared-key   # PHẢI trùng apps/api/.env
-```
+Tất cả dịch vụ (Express `apps/api`, Vite `apps/web`, Python AI `backend`) cùng đọc **một file `.env` ở thư mục gốc repo**. Không còn `apps/api/.env` hay `backend/.env` riêng. Mỗi dịch vụ nạp root `.env` với `override=True` để đảm bảo giá trị gốc luôn thắng.
 
-> `apps/api/.env` đã đặt `AI_MODE=live`, `AI_BASE_URL=http://127.0.0.1:8000`, `AI_API_KEY=dev-shared-key`. Hai giá trị `AI_API_KEY` ở 2 file phải khớp nhau.
+Sau khi `pnpm setup`, mở **`.env`** ở thư mục gốc và điền các key bắt buộc (đánh dấu **bắt buộc** bên dưới). Các trường **tuỳ chọn** đã có default hợp lý và chỉ cần đổi khi cấu hình đặc biệt.
+
+#### Database & orchestration (apps/api)
+
+| Trường | Bắt buộc? | Mô tả |
+|---|---|---|
+| `DATABASE_URL` | **Bắt buộc** | Chuỗi kết nối Postgres. Phải khớp `docker-compose.yml`. |
+| `PORT` | Tuỳ chọn | Cổng Express (default `4000`). |
+| `PUBLIC_BASE_URL` | Tuỳ chọn | URL gốc Express, dùng build URL ảnh gửi cho AI (default `http://localhost:4000`). |
+| `AI_MODE` | Tuỳ chọn | `live` gọi AI core thật, `mock` chạy không cần AI (default `mock`). |
+| `AI_BASE_URL` | Tuỳ chọn | URL AI core FastAPI (default `http://localhost:8000`). |
+| `AI_API_KEY` | **Bắt buộc khi `AI_MODE=live`** | Shared secret giữa Express và AI core — **phải trùng** giá trị `AI_API_KEY` phía AI (cùng trường, trong cùng file `.env`). |
+| `AI_TIMEOUT_MS` | Tuỳ chọn | Timeout gọi `/v1/chat` (default `15000`). |
+| `AI_IMAGE_TIMEOUT_MS` | Tuỳ chọn | Timeout gọi `/v1/chat/image` (default `60000`). |
+| `AI_MIN_CONFIDENCE` | Tuỳ chọn | Ngưỡng tự tin dưới thì handoff (default `0.65`). |
+| `AI_HISTORY_LIMIT` | Tuỳ chọn | Số tin gần nhất gửi cho AI làm ngữ cảnh (default `10`). |
+
+#### Pancake polling (apps/api — tính năng tuỳ chọn)
+
+| Trường | Bắt buộc? | Mô tả |
+|---|---|---|
+| `PANCAKE_PAGE_ID` | **Bắt buộc** để bật polling | Pancake page ID (vd `949434838251404`). |
+| `PANCAKE_ACCESS_TOKEN` | **Bắt buộc** để bật polling | User access token từ Pancake UI; app tự sinh page access token. |
+| `PANCAKE_PAGE_ACCESS_TOKEN` | Tuỳ chọn | Dùng trực tiếp thay vì tự sinh; để trống cho luồng tự sinh. |
+| `PANCAKE_POLLING_ENABLED` | Tuỳ chọn | `true`/`false` (default `false`). |
+| `PANCAKE_POLL_INTERVAL_MS` | Tuỳ chọn | Chu kỳ poll (default `10000`, tối thiểu `3000`). |
+| `PANCAKE_CHANNEL_NAME` | Tuỳ chọn | Tên channel gửi AI (default `pancake`). |
+| `PANCAKE_REPLY_ENABLED` | Tuỳ chọn | `true` để AI tự trả lời qua Pancake (default `true`). |
+
+#### Frontend (apps/web — Vite)
+
+| Trường | Bắt buộc? | Mô tả |
+|---|---|---|
+| `VITE_API_BASE_URL` | Tuỳ chọn | Base URL Express mà web gọi. Dùng `http://localhost:4000/api` (IPv4/IPv6 đều ổn). Đổi nếu deploy. |
+
+#### Lõi AI Python (backend)
+
+| Trường | Bắt buộc? | Mô tả |
+|---|---|---|
+| `OPENAI_API_KEY` | **Bắt buộc** cho tư vấn text | Key OpenAI (gpt-4.1-nano intent + LangGraph agent). |
+| `OPENAI_BASE_URL` | Tuỳ chọn | Endpoint OpenAI (default `https://api.openai.com/v1`). |
+| `OPENAI_MODEL` | Tuỳ chọn | Model LLM (default `gpt-4.1-nano`). |
+| `OPENAI_TIMEOUT_SECONDS` | Tuỳ chọn | Timeout LLM (default `20`). |
+| `OPENAI_MAX_TOKENS` | Tuỳ chọn | Max tokens (default `4096`). |
+| `OPENAI_TEMPERATURE` | Tuỳ chọn | Temperature (default `0.3`). |
+| `AI_GEMINI_TEXT_FALLBACK` | Tuỳ chọn | `true` để Gemini viết câu trả lời khi OpenAI lỗi (default `false`). |
+| `AI_DISABLE_AGENT` | Tuỳ chọn | `true` tắt LangGraph agent, chỉ dùng template (default `false`). |
+| `AI_API_KEY` | **Bắt buộc khi `AI_MODE=live`** | Cùng shared secret với `AI_API_KEY` phía Express (trong cùng file `.env`). |
+| `AI_PUBLIC_BASE_URL` | Tuỳ chọn | URL gốc AI core (default `http://127.0.0.1:8000`). |
+| `PRODUCT_KB_JSON` | Tuỳ chọn | Đường dẫn KB JSON fallback (mặc định `data/products_kb.json`). |
+| `PRODUCT_CHUNKS_JSON` | Tuỳ chọn | Đường dẫn chunks JSON (mặc định `data/chunks.json`). |
+| `PRODUCT_IMAGES_DIR` | Tuỳ chọn | Thư mục ảnh cục bộ (mặc định `data/images`). |
+| `CORS_ORIGINS` | Tuỳ chọn | Danh sách origin cách dấu phẩy (default `http://127.0.0.1:5173,http://localhost:5173`). |
+
+#### Google Gemini (backend — nhận diện ảnh)
+
+| Trường | Bắt buộc? | Mô tả |
+|---|---|---|
+| `GEMINI_API_KEY` | **Bắt buộc** cho nhận diện ảnh | Key Google AI Studio. |
+| `GEMINI_BASE_URL` | Tuỳ chọn | Endpoint Gemini (default `https://generativelanguage.googleapis.com/v1beta/openai`). |
+| `GEMINI_VISION_MODEL` | Tuỳ chọn | Model vision (default `gemini-2.5-flash`). |
+| `GEMINI_EMBED_MODEL` | Tuỳ chọn | Model embedding (default `gemini-embedding-2`). |
+| `GEMINI_EMBED_DIM` | Tuỳ chọn | Chiều vector embedding (default `768`). |
+| `GEMINI_VISION_MAX_TOKENS` | Tuỳ chọn | Max tokens vision (default `2048`). |
+| `GEMINI_VISION_HTTP_RETRIES` | Tuỳ chọn | Số retry Gemini (default `2`). |
+
+#### Image search tuning (backend — nâng cao, hiếm khi cần đổi)
+
+| Trường | Tuỳ chọn | Default |
+|---|---|---|
+| `IMAGE_SEARCH_METHOD` | Tuỳ chọn | `vision` |
+| `IMAGE_SEARCH_VISION_CANDIDATES` | Tuỳ chọn | `10` |
+| `IMAGE_SEARCH_VISION_CATALOG_LIMIT` | Tuỳ chọn | `0` |
+| `IMAGE_EMBED_THROTTLE_SECONDS` | Tuỳ chọn | `0` |
+| `IMAGE_EMBED_RETRY_SECONDS` | Tuỳ chọn | `65` |
+| `IMAGE_EMBED_MAX_RETRIES` | Tuỳ chọn | `1` |
+| `IMAGE_SEARCH_VISION_MIN_EXACT_SCORE` | Tuỳ chọn | `0.78` |
+| `IMAGE_SEARCH_VISION_ACCEPT_SCORE` | Tuỳ chọn | `0.72` |
+| `IMAGE_SEARCH_VISION_POSSIBLE_SCORE` | Tuỳ chọn | `0.45` |
+| `IMAGE_SEARCH_VISION_SHORTLIST_RANK_DOWNGRADE` | Tuỳ chọn | `3` |
+
+> `apps/web/vite.config.ts` đã đặt `envDir` trỏ về thư mục gốc nên Vite đọc đúng root `.env`. Express (`apps/api/src/config/env.ts`) và mọi file Python (`backend/*.py`) đều nạp root `.env` với `override=True`.
 
 ---
 
@@ -128,7 +204,7 @@ FakeFb/
 ├── packages/shared/  # type dùng chung (FE ⇄ API)
 ├── backend/        # Lõi AI Python (FastAPI + LangGraph)
 │   ├── ai_server.py        # REST: /health, /v1/chat, /v1/chat/image, /v1/kb/products/sync
-│   ├── agent.py            # LangGraph agent (DeepSeek + tools)
+│   ├── agent.py            # LangGraph agent (OpenAI + tools)
 │   ├── db_kb.py            # Đọc sản phẩm từ Postgres dùng chung
 │   ├── reindex_images.py   # Tải ảnh + build embeddings (pnpm ai:reindex)
 │   ├── image_search.py     # Nhận diện ảnh (Gemini embeddings + vision rerank)
@@ -141,17 +217,18 @@ FakeFb/
 
 ## 8. Xử lý sự cố (Troubleshooting)
 
-- **Chat không phản hồi / luôn handoff `AI_SERVER_ERROR`**: ai-core `:8000` chưa chạy, hoặc `AI_API_KEY` 2 file không khớp, hoặc `DEEPSEEK_API_KEY` sai. Kiểm tra log `[AI]`.
-- **Nhận diện ảnh lỗi**: thiếu/sai `GEMINI_API_KEY`, hoặc chưa chạy `pnpm ai:reindex` sau khi đổi sản phẩm. Nếu gặp `429` khi reindex → tăng `IMAGE_EMBED_THROTTLE_SECONDS` trong `backend/.env`.
+- **Chat không phản hồi / luôn handoff `AI_SERVER_ERROR`**: ai-core `:8000` chưa chạy, hoặc `AI_API_KEY` trong root `.env` không khớp giữa phần Express và AI (cùng trường, cùng file), hoặc `OPENAI_API_KEY` sai/hết hạn. Kiểm tra log `[AI]`.
+- **Nhận diện ảnh lỗi**: thiếu/sai `GEMINI_API_KEY` trong root `.env`, hoặc chưa chạy `pnpm ai:reindex` sau khi đổi sản phẩm. Nếu gặp `429` khi reindex → tăng `IMAGE_EMBED_THROTTLE_SECONDS` trong root `.env`.
 - **AI tư vấn nhầm bộ sản phẩm / thiếu ảnh**: chạy lại `pnpm ai:reindex` (text đọc DB tức thời, nhưng embeddings ảnh cần build lại).
+- **Web gọi API bị lỗi kết nối**: kiểm tra `VITE_API_BASE_URL` trong root `.env` dùng `http://localhost:4000/api` (tránh `127.0.0.1` nếu Express chỉ bind IPv6).
 - **Postgres không lên**: bật Docker Desktop, rồi `pnpm db:up`.
-- **Port bận**: đổi cổng tương ứng (web 5173 / api 4000 / ai 8000 / db 5432).
-- **Muốn chạy không cần AI core**: đặt `AI_MODE=mock` trong `apps/api/.env` — luồng chat vẫn chạy bằng mock.
-- **CORS**: `CORS_ORIGINS` trong `backend/.env` phải gồm `http://127.0.0.1:5173`.
+- **Port bận**: đổi cổng tương ứng (web 5173 / api 4000 / ai 8000 / db 15432).
+- **Muốn chạy không cần AI core**: đặt `AI_MODE=mock` trong root `.env` — luồng chat vẫn chạy bằng mock.
+- **CORS**: `CORS_ORIGINS` trong root `.env` phải gồm origin của web (vd `http://localhost:5173`).
 - **Sau khi gỡ/đổi dependency**: chạy lại `pnpm install` (và `pnpm ai:reindex` nếu liên quan ảnh).
 
 ---
 
 ## 9. An toàn
 
-`.env` (chứa API key, token) đã nằm trong `.gitignore` — **không commit**. `AI_API_KEY` chỉ tồn tại ở `apps/api` và `backend`, không bao giờ lộ ra `apps/web`. Frontend không gọi thẳng AI core; mọi request đi qua Express `:4000`.
+`.env` ở thư mục gốc (chứa API key, token) đã nằm trong `.gitignore` — **không commit**. `AI_API_KEY` chỉ tồn tại trong cùng file `.env` (dùng chung cho cả Express và AI core), không bao giờ lộ ra `apps/web`. Frontend không gọi thẳng AI core; mọi request đi qua Express `:4000`.

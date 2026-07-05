@@ -1,0 +1,103 @@
+import axios from 'axios';
+import { env } from '../../config/env';
+
+export interface PancakeMessageAttachment {
+  id?: string;
+  type?: string;
+  url?: string;
+  preview_url?: string;
+}
+
+export interface PancakeInboundMessage {
+  id: string;
+  conversation_id: string;
+  page_id: string;
+  message: string;
+  original_message?: string;
+  type: 'INBOX' | 'COMMENT' | string;
+  inserted_at: string;
+  from: {
+    id: string;
+    name: string;
+    page_customer_id?: string;
+    email?: string | null;
+    uid?: string | null;
+    admin_id?: string | null;
+    admin_name?: string | null;
+    ai_generated?: boolean;
+    is_automated?: boolean;
+  };
+  attachments?: PancakeMessageAttachment[];
+  has_phone?: boolean;
+  phone_info?: any[];
+}
+
+export interface PancakeConversation {
+  id: string;
+  type: 'INBOX' | 'COMMENT' | string;
+  from: {
+    id: string;
+    name: string;
+  };
+  snippet?: string;
+  updated_at?: string;
+}
+
+const ACCOUNT_BASE = 'https://pages.fm/api/v1';
+const PUBLIC_BASE = 'https://pages.fm/api/public_api/v1';
+const PUBLIC_BASE_V2 = 'https://pages.fm/api/public_api/v2';
+
+function getPageAccessToken(): string {
+  return env.PANCAKE_PAGE_ACCESS_TOKEN;
+}
+
+export async function generatePageAccessToken(pageId: string, accessToken: string): Promise<string> {
+  const url = `${ACCOUNT_BASE}/pages/${pageId}/generate_page_access_token?access_token=${encodeURIComponent(accessToken)}`;
+  const response = await axios.post(url, undefined, { timeout: 20000 });
+  if (!response.data?.page_access_token) {
+    throw new Error(response.data?.message || 'Không tạo được page_access_token');
+  }
+  return response.data.page_access_token;
+}
+
+export async function listConversations(pageId: string, pageAccessToken: string, options?: { unread_first?: boolean; type?: string }): Promise<PancakeConversation[]> {
+  const params = new URLSearchParams();
+  params.append('page_access_token', pageAccessToken);
+  if (options?.unread_first !== undefined) params.append('unread_first', String(options.unread_first));
+  if (options?.type) params.append('type', options.type);
+  const url = `${PUBLIC_BASE_V2}/pages/${pageId}/conversations?${params.toString()}`;
+  const response = await axios.get(url, { timeout: 20000 });
+  return response.data?.conversations ?? response.data?.data ?? response.data ?? [];
+}
+
+export async function fetchMessages(pageId: string, conversationId: string, pageAccessToken: string): Promise<any[]> {
+  const url = `${PUBLIC_BASE}/pages/${pageId}/conversations/${conversationId}/messages?page_access_token=${encodeURIComponent(pageAccessToken)}`;
+  const response = await axios.get(url, { timeout: 20000 });
+  return response.data?.messages ?? response.data?.data ?? response.data ?? [];
+}
+
+export interface SendMessageOptions {
+  action: 'reply_inbox' | 'private_reply' | 'reply_comment' | string;
+  message?: string;
+  content_ids?: string[];
+  image_url?: string;
+}
+
+export async function sendMessage(pageId: string, conversationId: string, pageAccessToken: string, options: SendMessageOptions): Promise<any> {
+  const url = `${PUBLIC_BASE}/pages/${pageId}/conversations/${conversationId}/messages?page_access_token=${encodeURIComponent(pageAccessToken)}`;
+  const response = await axios.post(url, options, {
+    headers: { 'Content-Type': 'application/json' },
+    timeout: 20000,
+  });
+  return response.data;
+}
+
+export async function replyInbox(pageId: string, conversationId: string, message: string, pageAccessToken?: string): Promise<any> {
+  const token = pageAccessToken || getPageAccessToken();
+  if (!token) throw new Error('Thiếu PANCAKE_PAGE_ACCESS_TOKEN');
+  return sendMessage(pageId, conversationId, token, { action: 'reply_inbox', message });
+}
+
+export async function getAvatarUrl(pageId: string, psid: string): Promise<string> {
+  return `${ACCOUNT_BASE}/pages/${pageId}/avatar/${psid}`;
+}
