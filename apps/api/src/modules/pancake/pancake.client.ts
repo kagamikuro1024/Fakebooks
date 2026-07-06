@@ -43,6 +43,13 @@ export interface PancakeConversation {
   updated_at?: string;
 }
 
+export interface PancakeTag {
+  id: string | number;
+  text?: string;
+  name?: string;
+  color?: string;
+}
+
 const ACCOUNT_BASE = 'https://pages.fm/api/v1';
 const PUBLIC_BASE = 'https://pages.fm/api/public_api/v1';
 const PUBLIC_BASE_V2 = 'https://pages.fm/api/public_api/v2';
@@ -74,6 +81,29 @@ export async function fetchMessages(pageId: string, conversationId: string, page
   const url = `${PUBLIC_BASE}/pages/${pageId}/conversations/${conversationId}/messages?page_access_token=${encodeURIComponent(pageAccessToken)}`;
   const response = await axios.get(url, { timeout: 20000 });
   return response.data?.messages ?? response.data?.data ?? response.data ?? [];
+}
+
+export async function listTags(pageId: string, pageAccessToken: string): Promise<PancakeTag[]> {
+  const url = `${PUBLIC_BASE}/pages/${pageId}/tags?page_access_token=${encodeURIComponent(pageAccessToken)}`;
+  const response = await axios.get(url, { timeout: 20000 });
+  const data = response.data?.tags ?? response.data?.data ?? response.data ?? [];
+  return Array.isArray(data) ? data : [];
+}
+
+export async function updateConversationTag(
+  pageId: string,
+  conversationId: string,
+  pageAccessToken: string,
+  tagId: string | number,
+  action: 'add' | 'remove' = 'add'
+): Promise<any> {
+  const url = `${PUBLIC_BASE}/pages/${pageId}/conversations/${conversationId}/tags?page_access_token=${encodeURIComponent(pageAccessToken)}`;
+  const response = await axios.post(
+    url,
+    { action, tag_id: String(tagId) },
+    { headers: { 'Content-Type': 'application/json' }, timeout: 20000 }
+  );
+  return response.data;
 }
 
 export interface SendMessageOptions {

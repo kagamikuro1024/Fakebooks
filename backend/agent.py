@@ -38,19 +38,35 @@ with open(BASE_DIR / "system_prompt.txt", "r", encoding="utf-8") as f:
         + "\n\n<sales_conversation_skill>\n"
         + _load_llm_skill("sales_conversation.md")
         + "\n</sales_conversation_skill>\n"
+        + "\n\n<order_fulfillment_skill>\n"
+        + _load_llm_skill("order_fulfillment.md")
+        + "\n</order_fulfillment_skill>\n"
     )
 
 # 2. Khai báo State
 class AgentState(TypedDict):
     messages: Annotated[list, add_messages]
 
+def _is_reasoning_model(model: str) -> bool:
+    """OpenAI reasoning models (gpt-5, o1, o3, ...) require max_completion_tokens instead of max_tokens."""
+    lowered = model.lower()
+    return any(prefix in lowered for prefix in ("gpt-5", "o1", "o3", "o4"))
+
+
 # 3. Khởi tạo LLM và Tools
 tools_list = [search_products, identify_product_from_image]
-llm = ChatOpenAI(
-    model=os.getenv("OPENAI_MODEL", "gpt-4.1-nano"),
-    api_key=os.getenv("OPENAI_API_KEY"),
-    base_url=os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1"),
-)
+_model_name = os.getenv("OPENAI_MODEL", "gpt-4.1-nano")
+_llm_kwargs = {
+    "model": _model_name,
+    "api_key": os.getenv("OPENAI_API_KEY"),
+    "base_url": os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1"),
+    "timeout": float(os.getenv("OPENAI_TIMEOUT_SECONDS", "20")),
+}
+if _is_reasoning_model(_model_name):
+    _llm_kwargs["max_completion_tokens"] = int(os.getenv("OPENAI_MAX_TOKENS", "1024"))
+else:
+    _llm_kwargs["max_tokens"] = int(os.getenv("OPENAI_MAX_TOKENS", "1024"))
+llm = ChatOpenAI(**_llm_kwargs)
 llm_with_tools = llm.bind_tools(tools_list)
 
 # 4. Agent Node

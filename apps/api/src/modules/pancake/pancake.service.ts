@@ -5,12 +5,15 @@ import { aiGateway } from '../ai-gateway';
 import {
   fetchMessages,
   generatePageAccessToken,
+  listTags,
   listConversations,
   replyInbox,
   sendMessage,
+  updateConversationTag,
   PancakeInboundMessage,
   PancakeConversation,
 } from './pancake.client';
+import { getActiveOrderWorkflowState, maybeHandleOrderWorkflow, OrderWorkflowResult } from '../orders/order-workflow.service';
 
 const PAGE_ID = env.PANCAKE_PAGE_ID;
 const POLL_INTERVAL_MS = Math.max(3000, env.PANCAKE_POLL_INTERVAL_MS);
@@ -21,10 +24,16 @@ const CHANNEL = env.PANCAKE_CHANNEL_NAME;
 let timer: NodeJS.Timeout | null = null;
 let isRunning = false;
 let cachedPageAccessToken: string | null = null;
+let cachedNeedAssistanceTagId: string | number | null = null;
 
 async function getPageAccessToken(): Promise<string | null> {
   if (cachedPageAccessToken) return cachedPageAccessToken;
   if (!PAGE_ID) return null;
+
+  if (env.PANCAKE_PAGE_ACCESS_TOKEN) {
+    cachedPageAccessToken = env.PANCAKE_PAGE_ACCESS_TOKEN;
+    return cachedPageAccessToken;
+  }
 
   const userAccessToken = env.PANCAKE_ACCESS_TOKEN;
   if (!userAccessToken) {
@@ -44,6 +53,61 @@ async function getPageAccessToken(): Promise<string | null> {
 
 export function invalidatePageAccessToken() {
   cachedPageAccessToken = null;
+  cachedNeedAssistanceTagId = null;
+}
+
+function normalizeLabel(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'd')
+    .toLowerCase()
+    .trim();
+}
+
+async function resolveNeedAssistanceTagId(pageAccessToken: string): Promise<string | number | null> {
+  if (env.PANCAKE_NEED_ASSISTANCE_TAG_ID) return env.PANCAKE_NEED_ASSISTANCE_TAG_ID;
+  if (cachedNeedAssistanceTagId) return cachedNeedAssistanceTagId;
+  if (!PAGE_ID) return null;
+
+  const desired = normalizeLabel(env.PANCAKE_NEED_ASSISTANCE_TAG_NAME || 'Need assistance');
+  try {
+    const tags = await listTags(PAGE_ID, pageAccessToken);
+    const match = tags.find((tag) => {
+      const label = String(tag.text || tag.name || '');
+      return label && normalizeLabel(label) === desired;
+    });
+    if (!match) {
+      console.warn(`[Pancake] Need-assistance tag not found: "${env.PANCAKE_NEED_ASSISTANCE_TAG_NAME}".`);
+      return null;
+    }
+    cachedNeedAssistanceTagId = match.id;
+    return cachedNeedAssistanceTagId;
+  } catch (err: any) {
+    console.error('[Pancake] Failed to list tags:', err.message);
+    return null;
+  }
+}
+
+export async function tagPancakeConversationNeedAssistance(
+  conversation: { id?: string; externalId: string | null; metadata?: any },
+  reason?: string | null
+): Promise<void> {
+  if (!conversation.externalId || !PAGE_ID) return;
+
+  const token = await getPageAccessToken();
+  if (!token) return;
+
+  const tagId = await resolveNeedAssistanceTagId(token);
+  if (!tagId) return;
+
+  try {
+    await updateConversationTag(PAGE_ID, conversation.externalId, token, tagId, 'add');
+    console.log(`[Pancake] Tagged ${conversation.externalId} as need assistance${reason ? ` (${reason})` : ''}.`);
+  } catch (err: any) {
+    console.error(`[Pancake] Failed to tag ${conversation.externalId}:`, err.message);
+  }
 }
 
 function stripHtml(html: string): string {
@@ -141,6 +205,88 @@ async function buildHistory(conversationId: string) {
   }));
 }
 
+interface AutomationResult {
+  reply: string;
+  confidence: number;
+  handoff: boolean;
+  handoffReason: string | null;
+  tags: string[];
+  retrievedProducts: any[];
+  debug?: Record<string, any>;
+}
+
+function orderWorkflowToAutomationResult(result: OrderWorkflowResult): AutomationResult {
+  return {
+    reply: result.reply,
+    confidence: result.confidence,
+    handoff: result.handoff,
+    handoffReason: result.handoffReason,
+    tags: result.tags,
+    retrievedProducts: result.products,
+    debug: result.debug,
+  };
+}
+
+async function persistPancakeAutomationResult(
+  conversation: { id: string; externalId: string | null; status: string; fakeUserId: string | null; customerName: string | null },
+  userMessage: string,
+  result: AutomationResult,
+  rawRequest: any,
+  pageAccessToken: string,
+  latencyMs = 0
+) {
+  await prisma.aiLog.create({
+    data: {
+      conversationId: conversation.id,
+      userMessage,
+      aiResponse: result.reply,
+      confidence: result.confidence,
+      handoff: result.handoff,
+      handoffReason: result.handoffReason,
+      retrievedProducts: result.retrievedProducts as any,
+      rawRequest: rawRequest as any,
+      rawResponse: result as any,
+      latencyMs,
+      errorCode: result.handoffReason === 'AI_SERVER_ERROR' ? 'AI_SERVER_ERROR' : null,
+    },
+  });
+
+  const hasProducts = result.retrievedProducts && result.retrievedProducts.length > 0;
+  await prisma.message.create({
+    data: {
+      conversationId: conversation.id,
+      senderType: 'AI',
+      content: result.reply,
+      messageType: hasProducts ? 'product_cards' : 'text',
+      metadata: (hasProducts ? { products: result.retrievedProducts } : null) as any,
+    },
+  });
+
+  if (REPLY_ENABLED) {
+    try {
+      await replyInbox(PAGE_ID, conversation.externalId || '', result.reply, pageAccessToken);
+      console.log(`[Pancake] Replied to ${conversation.externalId}`);
+    } catch (err: any) {
+      console.error(`[Pancake] Failed to send reply to ${conversation.externalId}:`, err.message);
+    }
+  }
+
+  const isTransientError = result.handoff && result.handoffReason === 'AI_SERVER_ERROR';
+  const finalStatus = result.handoff ? (isTransientError ? 'BOT' : 'HUMAN') : 'BOT';
+  const updated = await prisma.conversation.update({
+    where: { id: conversation.id },
+    data: {
+      status: finalStatus,
+      handoffReason: isTransientError ? null : (result.handoff ? result.handoffReason : null),
+      lastMessage: result.reply,
+    },
+  });
+
+  if (result.handoff && !isTransientError) {
+    await tagPancakeConversationNeedAssistance(updated, result.handoffReason);
+  }
+}
+
 async function handleTextMessage(
   conversation: { id: string; externalId: string | null; status: string; fakeUserId: string | null; customerName: string | null },
   msg: PancakeInboundMessage,
@@ -175,6 +321,7 @@ async function handleTextMessage(
   }
 
   const history = await buildHistory(conversation.id);
+  const orderWorkflowState = await getActiveOrderWorkflowState(conversation.id);
   const payload = {
     conversationId: conversation.id,
     customer: {
@@ -190,61 +337,36 @@ async function handleTextMessage(
     },
     conversationHistory: history,
     businessRules: {
-      allowCreateOrder: false,
+      allowCreateOrder: env.ORDER_FLOW_ENABLED === 'true',
       allowDiscountPromise: false,
       handoffWhenPhoneDetected: true,
       handoffWhenLowConfidence: true,
       minConfidence: env.AI_MIN_CONFIDENCE,
+      activeOrderWorkflow: orderWorkflowState.active,
+      activeOrderStatus: orderWorkflowState.status,
     },
   };
 
+  const start = Date.now();
   const result = await aiGateway.chat(payload);
-
-  await prisma.aiLog.create({
-    data: {
-      conversationId: conversation.id,
-      userMessage: text,
-      aiResponse: result.reply,
-      confidence: result.confidence,
-      handoff: result.handoff,
-      handoffReason: result.handoffReason,
-      retrievedProducts: result.retrievedProducts as any,
-      rawRequest: payload as any,
-      rawResponse: result as any,
-      latencyMs: 0,
-      errorCode: result.handoffReason === 'AI_SERVER_ERROR' ? 'AI_SERVER_ERROR' : null,
-    },
+  const orderResult = await maybeHandleOrderWorkflow({
+    conversation,
+    text,
+    allowStart: true,
+    aiResult: result,
   });
+  const finalResult: AutomationResult = orderResult
+    ? orderWorkflowToAutomationResult(orderResult)
+    : result;
 
-  const hasProducts = result.retrievedProducts && result.retrievedProducts.length > 0;
-  await prisma.message.create({
-    data: {
-      conversationId: conversation.id,
-      senderType: 'AI',
-      content: result.reply,
-      messageType: hasProducts ? 'product_cards' : 'text',
-      metadata: (hasProducts ? { products: result.retrievedProducts } : null) as any,
-    },
-  });
-
-  if (REPLY_ENABLED) {
-    try {
-      await replyInbox(PAGE_ID, conversation.externalId || '', result.reply, pageAccessToken);
-      console.log(`[Pancake] Replied to ${conversation.externalId}`);
-    } catch (err: any) {
-      console.error(`[Pancake] Failed to send reply to ${conversation.externalId}:`, err.message);
-    }
-  }
-
-  const finalStatus = result.handoff ? (result.handoffReason === 'AI_SERVER_ERROR' ? 'PAUSED' : 'HUMAN') : 'BOT';
-  await prisma.conversation.update({
-    where: { id: conversation.id },
-    data: {
-      status: finalStatus,
-      handoffReason: result.handoff ? result.handoffReason : null,
-      lastMessage: result.reply,
-    },
-  });
+  await persistPancakeAutomationResult(
+    conversation,
+    text,
+    finalResult,
+    orderResult ? { aiPayload: payload, aiResult: result, source: 'order-workflow', phase: 'ai_order_intent' } : payload,
+    pageAccessToken,
+    Date.now() - start
+  );
 }
 
 async function handleImageMessage(
@@ -347,15 +469,19 @@ async function handleImageMessage(
     }
   }
 
-  const finalStatus = result.handoff ? (result.handoffReason === 'AI_SERVER_ERROR' ? 'PAUSED' : 'HUMAN') : 'BOT';
-  await prisma.conversation.update({
+  const isTransientError = result.handoff && result.handoffReason === 'AI_SERVER_ERROR';
+  const finalStatus = result.handoff ? (isTransientError ? 'BOT' : 'HUMAN') : 'BOT';
+  const updated = await prisma.conversation.update({
     where: { id: conversation.id },
     data: {
       status: finalStatus,
-      handoffReason: result.handoff ? result.handoffReason : null,
+      handoffReason: isTransientError ? null : (result.handoff ? result.handoffReason : null),
       lastMessage: result.reply,
     },
   });
+  if (result.handoff && !isTransientError) {
+    await tagPancakeConversationNeedAssistance(updated, result.handoffReason);
+  }
 }
 
 async function processConversation(pancakeConv: PancakeConversation) {

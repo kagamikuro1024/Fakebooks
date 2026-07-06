@@ -26,7 +26,7 @@ export const liveAiGateway: IAiGateway = {
     } catch (error: any) {
       console.error('❌ Lỗi kết nối AI Server:', error.message);
       return {
-        reply: 'Dạ hệ thống tư vấn tự động hiện đang bận, em xin phép tạm chuyển cuộc trò chuyện cho nhân viên hỗ trợ mình ngay ạ.',
+        reply: 'Dạ em chưa tiếp kịp tin nhắn này, mình gửi lại giúp em nhé ạ.',
         confidence: 0,
         handoff: true,
         handoffReason: 'AI_SERVER_ERROR',
@@ -65,7 +65,7 @@ export const liveAiGateway: IAiGateway = {
     } catch (error: any) {
       console.error('❌ Lỗi nhận diện ảnh AI:', error.message);
       return {
-        reply: 'Dạ hệ thống nhận diện ảnh hiện đang bận, em xin chuyển tư vấn viên hỗ trợ mình ngay ạ.',
+        reply: 'Dạ em chưa nhận diện được ảnh này, mình gửi lại giúp em bức ảnh rõ hơn nhé ạ.',
         confidence: 0,
         handoff: true,
         handoffReason: 'AI_SERVER_ERROR',

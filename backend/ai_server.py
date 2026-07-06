@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import os
 import re
@@ -74,6 +75,15 @@ IMAGE_SUGGESTED_CODE_RE = re.compile(r"Mã gợi ý:\s*([A-Za-z0-9_-]+)", re.IGN
 IMAGE_STATE_RE = re.compile(r"Trạng thái:\s*([A-Za-z0-9_-]+)", re.IGNORECASE)
 IMAGE_CONFIDENCE_RE = re.compile(r"Độ tin cậy:\s*(high|medium|low)", re.IGNORECASE)
 IMAGE_SCORE_RE = re.compile(r"score:\s*(\d+(?:\.\d+)?)%", re.IGNORECASE)
+_ORDINAL_SELECTION_RE = re.compile(
+    r"^\s*(?:\d+|"
+    r"(?:mẫu|cái|sp|sản\s*phẩm)\s*\d+|"
+    r"cái\s*(?:đầu|nhất|thứ\s*(?:\d+|nhất))|"
+    r"thứ\s*(?:\d+|nhất)|"
+    r"cuối)\s*$",
+    re.IGNORECASE,
+)
+_ASSISTANT_LIST_RE = re.compile(r"(?:^|\n)\s*\d+\.\s+\S", re.MULTILINE)
 SMALL_TALK_PATTERNS = (
     r"(xin )?chao( shop| ban| em| anh| chi| ad)?",
     r"(hi|hello|helo|hey|alo|aloo|hii+|hihi+)( shop| ban| em| anh| chi| ad)?",
@@ -152,6 +162,8 @@ class BusinessRules(BaseModel):
     handoffWhenPhoneDetected: bool = True
     handoffWhenLowConfidence: bool = True
     minConfidence: float = 0.65
+    activeOrderWorkflow: bool = False
+    activeOrderStatus: str | None = None
 
 
 class ChatRequest(BaseModel):
@@ -207,6 +219,7 @@ def _load_llm_skill(filename: str) -> str:
 
 
 INTENT_ROUTING_SKILL = _load_llm_skill("intent_routing.md")
+ORDER_FULFILLMENT_SKILL = _load_llm_skill("order_fulfillment.md")
 
 
 async def require_auth(authorization: str | None = Header(default=None)) -> None:
@@ -232,6 +245,19 @@ def _has_real_openai_key() -> bool:
         or "replace-with" in lowered
         or key == "your-d...here"
     )
+
+
+def _is_reasoning_model(model: str) -> bool:
+    """OpenAI reasoning models (gpt-5, o1, o3, ...) require max_completion_tokens instead of max_tokens."""
+    lowered = model.lower()
+    return any(prefix in lowered for prefix in ("gpt-5", "o1", "o3", "o4"))
+
+
+def _intent_llm_timeout() -> float:
+    """Reasoning models need a longer timeout because they emit thinking tokens first."""
+    if _is_reasoning_model(OPENAI_MODEL_NAME):
+        return max(INTENT_LLM_TIMEOUT_SECONDS, 20.0)
+    return INTENT_LLM_TIMEOUT_SECONDS
 
 
 def _log_ai_config() -> None:
@@ -320,6 +346,175 @@ def _retrieval_for_intent(hits: list[SearchHit]) -> list[dict[str, Any]]:
     return products
 
 
+def _history_has_order_context(request: ChatRequest) -> bool:
+    if request.businessRules.activeOrderWorkflow:
+        return True
+    recent = "\n".join(item.content for item in request.conversationHistory[-6:]).lower()
+    return any(
+        marker in recent
+        for marker in (
+            "chốt mẫu",
+            "chot mau",
+            "xin số điện thoại",
+            "xin so dien thoai",
+            "địa chỉ giao",
+            "dia chi giao",
+            "xác nhận",
+            "xac nhan",
+            "thông tin đơn",
+            "thong tin don",
+        )
+    )
+
+
+def _order_history_for_llm(request: ChatRequest) -> list[dict[str, str]]:
+    history: list[dict[str, str]] = []
+    for item in request.conversationHistory[-10:]:
+        content = item.content.strip()
+        if not content:
+            continue
+        role = "assistant" if item.role == "assistant" else "customer"
+        history.append({"role": role, "content": content[:1200]})
+    return history
+
+
+def _clean_order_slots(raw: dict) -> dict:
+    def text_or_none(value: Any) -> str | None:
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return None
+
+    def int_or_none(value: Any) -> int | None:
+        try:
+            parsed = int(value)
+        except (TypeError, ValueError):
+            return None
+        return parsed if 1 <= parsed <= 99 else None
+
+    def bool_value(value: Any) -> bool:
+        return bool(value) if isinstance(value, bool) else False
+
+    confirmation = text_or_none(raw.get("confirmation"))
+    if confirmation not in {"confirm", "reject"}:
+        confirmation = None
+
+    try:
+        confidence = float(raw.get("confidence", 0.0))
+    except (TypeError, ValueError):
+        confidence = 0.0
+
+    return {
+        "isOrderTurn": bool_value(raw.get("isOrderTurn")),
+        "selectedProductIndex": int_or_none(raw.get("selectedProductIndex")),
+        "selectedProductName": text_or_none(raw.get("selectedProductName")),
+        "productCode": text_or_none(raw.get("productCode")),
+        "quantity": int_or_none(raw.get("quantity")),
+        "phone": text_or_none(raw.get("phone")),
+        "address": text_or_none(raw.get("address")),
+        "confirmation": confirmation,
+        "wantsChange": bool_value(raw.get("wantsChange")),
+        "needsHuman": bool_value(raw.get("needsHuman")),
+        "confidence": max(0.0, min(1.0, confidence)),
+        "reason": text_or_none(raw.get("reason")),
+    }
+
+
+def _empty_order_slots(reason: str, *, is_order_turn: bool = False) -> dict:
+    return {
+        "isOrderTurn": is_order_turn,
+        "selectedProductIndex": None,
+        "selectedProductName": None,
+        "productCode": None,
+        "quantity": None,
+        "phone": None,
+        "address": None,
+        "confirmation": None,
+        "wantsChange": False,
+        "needsHuman": False,
+        "confidence": 0.0,
+        "reason": reason,
+    }
+
+
+def _interpret_order_turn_with_llm(request: ChatRequest, hits: list[SearchHit]) -> dict:
+    if not request.businessRules.allowCreateOrder:
+        return _empty_order_slots("Order workflow is disabled.")
+    if not _has_real_openai_key():
+        return _empty_order_slots("OPENAI_API_KEY is not configured.", is_order_turn=False)
+
+    system_prompt = (
+        "You extract structured order-progress information for a Vietnamese sales checkout flow. "
+        "Return only compact JSON. Do not write a customer reply. "
+        "The API, not you, will validate address and persist the order. "
+        "Infer from the current customer message plus recent history. Customers may choose a product by ordinal "
+        "('1', '1 nhé', 'mẫu 2', 'cái đầu'), by product code, or by copying a product name. "
+        "When the customer says 'chốt', 'lấy', 'mua', or equivalent after the assistant recommended exactly one product, "
+        "set selectedProductName to that previously recommended product name from recentHistory. "
+        "Do not select a different product from matchingProducts just because it appears in fresh retrieval. "
+        "Do not invent missing slots. If a slot is not clearly present, use null. "
+        "address must be the FULL delivery address the customer provided, copied verbatim. It must include at least "
+        "house number + street + district (quận/huyện) + city/province (tỉnh/thành phố). The ward/commune (phường/xã) "
+        "level is OPTIONAL — Vietnam merged/dissolved many wards in 2023-2025, so an address without a ward, or with an "
+        "outdated/renamed ward, is still complete and valid; do not null the address or ask for the ward in those cases. "
+        "If the customer only gave a fragment (e.g. a lone house number like '38', or only a street with no district/city), "
+        "set address to null so the workflow asks for the complete address. Never put a phone number, product code, "
+        "quantity, or ordinal into the address field. "
+        "Fields: isOrderTurn boolean, selectedProductIndex integer 1-based or null, selectedProductName string or null, "
+        "productCode string or null, quantity integer or null, phone string or null, address string or null, "
+        "confirmation 'confirm'|'reject'|null, wantsChange boolean, needsHuman boolean, confidence 0..1, reason string. "
+        "Set isOrderTurn=true ONLY when the customer is actively progressing the current checkout: choosing a product for the order, giving a phone/address/quantity, confirming or cancelling the order, or answering a question the shop just asked during checkout. "
+        "Set isOrderTurn=false when the customer asks a NEW product question that is not about proceeding the current order — e.g. 'shop có quạt không', 'mẫu nào rẻ nhất', 'so sánh cái 1 và 2', 'nồi cơm điện giá bao nhiêu'. These are product browsing, not order turns; leave all slots null. "
+        "Even if there is an active order in history, a fresh product inquiry is isOrderTurn=false. "
+        "For final confirmation, set confirmation=confirm only for a clear approval of the summarized order; "
+        "set confirmation=reject or wantsChange=true when the customer says it is wrong, wants to change/cancel, or provides corrections.\n\n"
+        "<order_fulfillment_skill>\n"
+        f"{ORDER_FULFILLMENT_SKILL}\n"
+        "</order_fulfillment_skill>"
+    )
+    user_payload = {
+        "currentMessage": request.message.text.strip(),
+        "recentHistory": _order_history_for_llm(request),
+        "businessRules": request.businessRules.model_dump(),
+        "matchingProducts": _retrieval_for_intent(hits),
+    }
+    reasoning = _is_reasoning_model(OPENAI_MODEL_NAME)
+    max_tokens_param = "max_completion_tokens" if reasoning else "max_tokens"
+    # Reasoning models consume tokens for internal reasoning. Give them a large budget
+    # so the final JSON output is not truncated to empty by thinking tokens.
+    max_tokens_value = 2048 if reasoning else 320
+    payload: dict[str, Any] = {
+        "model": OPENAI_MODEL_NAME,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+        ],
+        max_tokens_param: max_tokens_value,
+    }
+    if not reasoning:
+        payload["temperature"] = 0
+    headers = {
+        "Authorization": f"Bearer {os.getenv('OPENAI_API_KEY')}",
+        "Content-Type": "application/json",
+    }
+
+    try:
+        response = requests.post(
+            f"{OPENAI_BASE_URL.rstrip('/')}/chat/completions",
+            json=payload,
+            headers=headers,
+            timeout=_intent_llm_timeout(),
+        )
+        response.raise_for_status()
+        content = response.json()["choices"][0]["message"]["content"].strip()
+        return _clean_order_slots(_json_object_from_text(content))
+    except Exception as exc:
+        return _empty_order_slots(
+            f"Order slot extraction failed: {type(exc).__name__}: {exc}",
+            is_order_turn=False,
+        )
+
+
 def _classify_intent_with_llm(request: ChatRequest, hits: list[SearchHit]) -> IntentClassification:
     if _is_small_talk(request.message.text) and not _has_real_openai_key():
         return IntentClassification(
@@ -345,28 +540,36 @@ def _classify_intent_with_llm(request: ChatRequest, hits: list[SearchHit]) -> In
         )
 
     system_prompt = (
-        "You classify one customer message for a Vietnamese home-appliance sales chatbot. "
-        "Return only compact JSON with keys: intent, confidence, reason, searchQuery, sortBy. "
+        "You classify ONE customer message for a Vietnamese home-appliance sales chatbot. "
+        "Return ONLY compact JSON with keys: intent, confidence, reason, searchQuery, sortBy. "
         f"Allowed intents: {', '.join(sorted(INTENT_VALUES))}. "
-        "Vietnamese customers often write informally: no diacritics, teencode, abbreviations and slang "
-        "(k/ko/kh=không, dc/đc=được, sp=sản phẩm, re=rẻ, bn=bao nhiêu, ship=giao hàng, m/mn=mình/mọi người, "
-        "ncd/ncđ=nồi cơm điện, lvs=lò vi sóng, bh=bảo hành). Infer the true meaning regardless of spelling. "
-        "Use PRODUCT_SEARCH when the customer asks about products, recommendations, specs, price, warranty, stock, or availability. "
-        "Use ORDER_INTENT when the customer wants to buy, place, confirm, ship, or close an order. "
-        "Use PRICE_NEGOTIATION only according to the intent routing skill below; a budget filter is not negotiation. "
-        "Use COMPLAINT for complaints, returns, defects, bad experiences, refunds, or dissatisfaction. "
-        "Use ASK_HUMAN ONLY when the customer explicitly asks to talk to a real person, staff, consultant, phone callback, or hotline "
-        "(e.g. 'gặp nhân viên', 'cho em số điện thoại', 'gọi cho em', 'tư vấn viên hỗ trợ'). "
+        "Vietnamese customers write informally: no diacritics, teencode, abbreviations, slang "
+        "(k/ko/kh/hem=không, dc/đc/duoc=được, sp=sản phẩm, re/rẻ=rẻ, bn=bao nhiêu, ship=giao hàng, "
+        "m/mn=minh, ncd/ncđ=nồi cơm điện, lvs=lò vi sóng, quat=quạt, may xay=máy xay, bep tu=bếp từ, "
+        "bh=bảo hành, chot=chốt, dat=đặt, lay=lấy, gia=giá, con hang=còn hàng, het hang=hết hàng). "
+        "Infer the true meaning regardless of spelling. "
+        "Read recentHistory before classifying short messages ('ok', '1', '38 ...', a phone number) — "
+        "if the shop is collecting order info (activeOrderWorkflow true, or the shop just asked for "
+        "phone/address/confirmation, or the customer already said chốt/mua/đặt), those short answers are ORDER_INTENT, "
+        "not GENERAL_CHAT / CUSTOMER_PHONE / ASK_HUMAN. A standalone short token with no order context is GENERAL_CHAT. "
+        "Apply the intent_routing_skill priority rules in order: active order flow > phone entity > explicit human request "
+        "> ranking > budget filter > complaint > fallback. "
+        "PRODUCT_SEARCH: product info, recommendations, specs, price, warranty, stock, availability, filters, ranking. "
+        "ORDER_INTENT: buy / place / confirm / ship / close / cancel / modify an order, and short checkout answers. "
+        "PRICE_NEGOTIATION: ask shop to lower/match/discount a listed price — a budget filter is NOT negotiation. "
+        "COMPLAINT: defects, returns, refunds, bad experience, wrong/missing delivery — even if a product name appears. "
+        "ASK_HUMAN: ONLY explicit request for a real person/staff/consultant/callback/hotline. "
         "Greetings (hello, hi, chao, helo) and messages that simply lack a product question are GENERAL_CHAT, NOT ASK_HUMAN. "
-        "Never hand off to human just because the message has no product inquiry. "
-        "Use OUT_OF_KB when the message asks for product/shop information but the supplied matchingProducts list is empty or clearly irrelevant, except ranking requests handled by sortBy. "
-        "Use GENERAL_CHAT for greetings, thanks, small talk, or non-product chat that needs no handoff. "
-        "CUSTOMER_PHONE is allowed only when the message includes a phone number. "
-        "searchQuery: rewrite the customer's product need into a clean Vietnamese search phrase WITH correct diacritics, "
-        "expanding abbreviations (e.g. 'co ncd toshiba k' -> 'nồi cơm điện Toshiba'; 'lvs sharp re' -> 'lò vi sóng Sharp'). "
-        "If the message is not a product question, set searchQuery to an empty string. "
-        "sortBy: use one of cheapest, most_expensive, biggest_discount for product ranking/comparison requests; otherwise null. "
-        "Do not answer the customer.\n\n"
+        "Never hand off just because there is no product inquiry. "
+        "OUT_OF_KB: asks for product/shop info but matchingProducts is empty/irrelevant and it is not a ranking/budget question. "
+        "CUSTOMER_PHONE: ONLY when a phone number appears and there is NO active order flow. "
+        "searchQuery: clean Vietnamese WITH diacritics, expanding abbreviations "
+        "('co ncd toshiba k' -> 'nồi cơm điện Toshiba'; 'lvs sharp re' -> 'lò vi sóng Sharp rẻ'). "
+        "Combine with prior product context for follow-up filters "
+        "(history 'nồi cơm điện' + 'dưới 10 triệu' -> 'nồi cơm điện dưới 10 triệu'). "
+        "Empty searchQuery for negotiation/complaint/human/standalone-phone/small-talk. "
+        "sortBy: cheapest | most_expensive | biggest_discount for ranking; otherwise null. "
+        "Do not answer the customer. Do not output anything outside the JSON.\n\n"
         "<intent_routing_skill>\n"
         f"{INTENT_ROUTING_SKILL}\n"
         "</intent_routing_skill>"
@@ -377,15 +580,23 @@ def _classify_intent_with_llm(request: ChatRequest, hits: list[SearchHit]) -> In
         "businessRules": request.businessRules.model_dump(),
         "matchingProducts": _retrieval_for_intent(hits),
     }
-    payload = {
+    reasoning = _is_reasoning_model(OPENAI_MODEL_NAME)
+    max_tokens_param = "max_completion_tokens" if reasoning else "max_tokens"
+    # Reasoning models consume tokens for internal reasoning; give them enough budget
+    # so the final JSON output is not truncated to empty.
+    # Reasoning models consume tokens for internal reasoning. Give them a large budget
+    # so the final JSON output is not truncated to empty by thinking tokens.
+    max_tokens_value = 2048 if reasoning else 260
+    payload: dict[str, Any] = {
         "model": OPENAI_MODEL_NAME,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
         ],
-        "temperature": 0,
-        "max_tokens": 220,
+        max_tokens_param: max_tokens_value,
     }
+    if not reasoning:
+        payload["temperature"] = 0
     headers = {
         "Authorization": f"Bearer {os.getenv('OPENAI_API_KEY')}",
         "Content-Type": "application/json",
@@ -396,7 +607,7 @@ def _classify_intent_with_llm(request: ChatRequest, hits: list[SearchHit]) -> In
             f"{OPENAI_BASE_URL.rstrip('/')}/chat/completions",
             json=payload,
             headers=headers,
-            timeout=INTENT_LLM_TIMEOUT_SECONDS,
+            timeout=_intent_llm_timeout(),
         )
         response.raise_for_status()
         content = response.json()["choices"][0]["message"]["content"].strip()
@@ -464,6 +675,19 @@ def _meaningful_hits(query: str, hits: list[SearchHit]) -> list[SearchHit]:
 def _is_small_talk(text: str) -> bool:
     normalized = normalize_text(text)
     return bool(normalized) and any(re.fullmatch(pattern, normalized) for pattern in SMALL_TALK_PATTERNS)
+
+
+def _is_ordinal_selection(text: str) -> bool:
+    """'1', 'mẫu 2', 'cái đầu', 'thứ 3' — customer is picking from a numbered list."""
+    return bool(_ORDINAL_SELECTION_RE.match(text.strip()))
+
+
+def _assistant_just_listed_products(request: ChatRequest) -> bool:
+    """The bot's last reply contained a numbered product list."""
+    for item in reversed(request.conversationHistory):
+        if item.role == "assistant":
+            return bool(_ASSISTANT_LIST_RE.search(item.content))
+    return False
 
 
 def _small_talk_reply(text: str) -> str:
@@ -539,6 +763,47 @@ def _handoff_data(
         "handoff": True,
         "handoffReason": reason,
         "tags": tags,
+        "retrievedProducts": [hit.product.to_retrieved_product() for hit in hits[:3]],
+        "debug": debug,
+    }
+
+
+def _order_intent_data(
+    request: ChatRequest,
+    hits: list[SearchHit],
+    classification: IntentClassification,
+    started: float,
+    order_slots: dict | None = None,
+    model: str = LOCAL_MODEL_NAME,
+) -> dict:
+    if hits:
+        reply = (
+            "Dạ em hỗ trợ mình lên đơn được ạ. "
+            "Em sẽ kiểm tra đủ sản phẩm, số điện thoại và địa chỉ giao hàng trước khi xác nhận đơn cho mình nhé."
+        )
+    else:
+        reply = (
+            "Dạ mình muốn đặt mẫu nào ạ? "
+            "Mình gửi giúp em tên/mã sản phẩm hoặc chọn lại mẫu trong danh sách em vừa tư vấn nhé."
+        )
+    debug = _intent_debug(classification)
+    debug.update(
+        {
+            "intent": "ORDER_INTENT",
+            "orderWorkflow": "collect_slots",
+            "orderSkillLoaded": bool(ORDER_FULFILLMENT_SKILL),
+            "orderSlots": order_slots or _empty_order_slots("Order slots were not requested."),
+            "retrievalQuery": request.message.text.strip(),
+            "model": model,
+            "latencyMs": int((perf_counter() - started) * 1000),
+        }
+    )
+    return {
+        "reply": reply,
+        "confidence": max(classification.confidence, 0.86),
+        "handoff": False,
+        "handoffReason": None,
+        "tags": ["Cần chốt đơn"],
         "retrievedProducts": [hit.product.to_retrieved_product() for hit in hits[:3]],
         "debug": debug,
     }
@@ -727,6 +992,8 @@ def _gemini_reply(request: ChatRequest, hits: list[SearchHit], sort_intent: str 
         return None
 
 
+AGENT_INVOKE_TIMEOUT_SECONDS = float(os.getenv("AGENT_INVOKE_TIMEOUT_SECONDS", "30"))
+
 def _invoke_agent_reply(request: ChatRequest) -> tuple[str | None, str | None]:
     if os.getenv("AI_DISABLE_AGENT", "").lower() in {"1", "true", "yes"}:
         return None, "agent disabled by AI_DISABLE_AGENT"
@@ -737,10 +1004,15 @@ def _invoke_agent_reply(request: ChatRequest) -> tuple[str | None, str | None]:
     if graph is None:
         return None, _agent_graph_error or "agent graph unavailable"
 
+    messages = _history_messages(request)
     try:
-        result = graph.invoke({"messages": _history_messages(request)})
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(graph.invoke, {"messages": messages})
+            result = future.result(timeout=AGENT_INVOKE_TIMEOUT_SECONDS)
         final = result["messages"][-1]
         reply = str(getattr(final, "content", final) or "").strip()
+    except concurrent.futures.TimeoutError:
+        return None, f"agent invoke exceeded {AGENT_INVOKE_TIMEOUT_SECONDS:.0f}s timeout"
     except Exception as exc:
         return None, f"{type(exc).__name__}: {exc}"
 
@@ -901,9 +1173,10 @@ def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
         return _with_low_confidence_handoff(data, request)
 
     extracted_phone = _extract_phone(text)
+    order_context = request.businessRules.allowCreateOrder and _history_has_order_context(request)
 
     # Số điện thoại là THỰC THỂ (regex), không phải keyword ý định — giữ lại.
-    if request.businessRules.handoffWhenPhoneDetected and extracted_phone:
+    if request.businessRules.handoffWhenPhoneDetected and extracted_phone and not order_context:
         classification = IntentClassification(
             intent="CUSTOMER_PHONE",
             confidence=0.98,
@@ -914,7 +1187,7 @@ def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
             "CUSTOMER_PHONE", request, phone_hits, classification, started, extracted_phone=extracted_phone
         )
 
-    small_talk = _is_small_talk(text)
+    small_talk = _is_small_talk(text) and not order_context
 
     # Ràng buộc GIÁ (entity) — áp dụng kể cả khi LLM lỗi (vd khách nói "dưới 1 triệu").
     price_min, price_max = parse_price_constraint(text)
@@ -928,10 +1201,35 @@ def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
     elif classification.error:
         print(f"[WARN] Intent classification failed: {classification.error}")
 
+    # Heuristic: short ordinal replies ('1', 'mẫu 2', 'cái đầu') right after the bot
+    # listed numbered products are an option selection, not a fresh product search.
+    if (
+        request.businessRules.allowCreateOrder
+        and final_intent in {"PRODUCT_SEARCH", "GENERAL_CHAT", "OUT_OF_KB"}
+        and _is_ordinal_selection(text)
+        and _assistant_just_listed_products(request)
+    ):
+        classification = IntentClassification(
+            intent="ORDER_INTENT",
+            confidence=max(classification.confidence, 0.82),
+            reason=f"Ordinal selection after product list overrode classifier intent {final_intent}.",
+            model=classification.model,
+            error=classification.error,
+            search_query=classification.search_query,
+            sort_by=classification.sort_by,
+        )
+        final_intent = classification.intent
+        print(f"[INFO] Ordinal selection heuristic upgraded intent to ORDER_INTENT")
+
     # Câu tìm kiếm: ưu tiên searchQuery LLM; nếu LLM lỗi thì mượn ngữ cảnh tin khách gần nhất.
     sort_intent = classification.sort_by
     if not sort_intent and (classification.error or classification.model == LOCAL_MODEL_NAME):
         sort_intent = parse_sort_intent(text)
+
+    # Guard: budget constraints like "dưới 1 triệu" / "tầm 500k" are not ranking intent.
+    # Only keep sort_intent when the user explicitly says rẻ nhất / đắt nhất / giảm sâu nhất.
+    if sort_intent and (price_min is not None or price_max is not None) and not parse_sort_intent(text):
+        sort_intent = None
 
     query_for_search = classification.search_query or _fallback_query(request, text)
     broad_catalog_rank = bool(sort_intent and not _has_product_tokens(query_for_search))
@@ -1054,6 +1352,22 @@ def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
         final_intent = classification.intent
         budget_guard_applied = True
 
+    order_slots: dict | None = None
+    if request.businessRules.allowCreateOrder and (order_context or final_intent == "ORDER_INTENT"):
+        order_slots = _interpret_order_turn_with_llm(request, hits)
+        if final_intent not in {"COMPLAINT", "ASK_HUMAN", "PRICE_NEGOTIATION"} and order_slots.get("isOrderTurn"):
+            if final_intent != "ORDER_INTENT":
+                classification = IntentClassification(
+                    intent="ORDER_INTENT",
+                    confidence=max(classification.confidence, float(order_slots.get("confidence") or 0.0), 0.82),
+                    reason=f"Active order workflow context. {classification.reason}".strip(),
+                    model=classification.model,
+                    error=classification.error,
+                    search_query=classification.search_query,
+                    sort_by=classification.sort_by,
+                )
+            final_intent = "ORDER_INTENT"
+
     if final_intent == "CUSTOMER_PHONE" and request.businessRules.handoffWhenPhoneDetected:
         return _handoff_data(
             "CUSTOMER_PHONE", request, hits, classification, started, extracted_phone=extracted_phone
@@ -1072,6 +1386,8 @@ def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
     if final_intent in {"COMPLAINT", "ASK_HUMAN"}:
         return _handoff_data(final_intent, request, hits, classification, started)
     if final_intent == "ORDER_INTENT":
+        if request.businessRules.allowCreateOrder:
+            return _order_intent_data(request, hits, classification, started, order_slots=order_slots)
         return _handoff_data("ORDER_INTENT", request, hits, classification, started)
     if final_intent == "PRICE_NEGOTIATION":
         return _handoff_data("PRICE_NEGOTIATION", request, hits, classification, started)
@@ -1089,10 +1405,27 @@ def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
         s in classification.error for s in ("Timeout", "timed out", "Connect", "Max retries", "ConnectionError")
     )
 
+    # Fast path: when intent is already clear and we have good catalog hits, skip the
+    # second and third LLM round-trips (agent decides tool + agent writes reply).
+    # The tool scan itself is sub-millisecond; these two LLM calls are the 45s bottleneck.
+    fast_reply_enabled = os.getenv("AI_FAST_REPLY", "true").lower() in {"1", "true", "yes"}
+    fast_reply: str | None = None
+    fast_reply_hits: list[SearchHit] | None = None
+    reply_source = "local-template"
+    if fast_reply_enabled and not openai_classify_down:
+        if final_intent == "GENERAL_CHAT":
+            fast_reply = _small_talk_reply(text) if small_talk else _general_reply()
+            fast_reply_hits = []
+            product_question = False
+            reply_source = "small-talk-template" if small_talk else "general-template"
+        elif final_intent == "PRODUCT_SEARCH" and hits:
+            fast_reply = _reply_for_hits(hits, sort_intent)
+            fast_reply_hits = hits[:3]
+            reply_source = "local-product-template"
+
     llm_reply: str | None = None
     agent_error: str | None = None
-    reply_source = "local-template"
-    if not openai_classify_down and not sort_intent:
+    if fast_reply is None and not openai_classify_down and not sort_intent:
         llm_reply, agent_error = _invoke_agent_reply(request)
         if llm_reply:
             reply_source = "openai-agent"
@@ -1101,24 +1434,28 @@ def _chat_data(request: ChatRequest, kb: ProductKB) -> dict:
 
     # Gemini text fallback is now OPT-IN (AI_GEMINI_TEXT_FALLBACK). Without it, OpenAI failures
     # surface as handoffs/local templates instead of silently switching to Gemini.
-    if not llm_reply and product_question and GEMINI_TEXT_FALLBACK_ENABLED and not sort_intent:
+    if not llm_reply and not fast_reply and product_question and GEMINI_TEXT_FALLBACK_ENABLED and not sort_intent:
         llm_reply = _gemini_reply(request, hits, sort_intent)
         if llm_reply:
             reply_source = "gemini-fallback"
             print("[WARN] Falling back to Gemini for text reply (AI_GEMINI_TEXT_FALLBACK is enabled).")
-    elif not llm_reply and product_question and agent_error:
+    elif not llm_reply and not fast_reply and product_question and agent_error:
         print("[INFO] Gemini text fallback is disabled; using local template/handoff after OpenAI failure.")
 
-    if llm_reply:
-        reply = llm_reply
-        # Cards BÁM theo nội dung LLM: hỏi lại / nói chung (không nêu mẫu) -> KHÔNG show card.
-        mentioned = _products_mentioned_in_reply(llm_reply, kb.products)
-        if mentioned:
-            hits = [SearchHit(product=product, score=8.0) for product in mentioned[:3]]
-        elif budget_guard_applied or (price_budget_only and product_question):
-            hits = hits[:3]
+    if llm_reply or fast_reply:
+        reply = llm_reply if llm_reply is not None else fast_reply
+        if llm_reply:
+            # Cards BÁM theo nội dung LLM: hỏi lại / nói chung (không nêu mẫu) -> KHÔNG show card.
+            mentioned = _products_mentioned_in_reply(llm_reply, kb.products)
+            if mentioned:
+                hits = [SearchHit(product=product, score=8.0) for product in mentioned[:3]]
+            elif budget_guard_applied or (price_budget_only and product_question):
+                hits = hits[:3]
+            else:
+                hits = []
         else:
-            hits = []
+            # Fast path: keep the hits we already formatted.
+            hits = fast_reply_hits or []
     elif product_question:
         # Không có LLM: cần đủ slot (loại + giá) mới liệt kê; thiếu thì hỏi lại (không show card).
         if sort_intent and hits:

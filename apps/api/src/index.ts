@@ -7,6 +7,7 @@ import { ok } from './lib/response';
 import { productsRouter } from './modules/products/products.routes';
 import { conversationsRouter, chatRouter } from './modules/conversations/conversations.routes';
 import { logsRouter } from './modules/logs/logs.routes';
+import { ordersRouter } from './modules/orders/orders.routes';
 import { startPancakePolling } from './modules/pancake/pancake.service';
 
 const app = express();
@@ -27,6 +28,7 @@ app.use('/api/products', productsRouter);
 app.use('/api/conversations', conversationsRouter);
 app.use('/api/chat', chatRouter);
 app.use('/api/logs', logsRouter);
+app.use('/api/orders', ordersRouter);
 
 app.get('/api/health', (req, res) => {
   return ok(res, { status: 'healthy', env: env.AI_MODE });

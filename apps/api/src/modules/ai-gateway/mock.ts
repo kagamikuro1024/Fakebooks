@@ -87,6 +87,22 @@ export const mockAiGateway: IAiGateway = {
       hasWord('lay hang') ||
       hasWord('order')
     ) {
+      if (payload.businessRules.allowCreateOrder) {
+        return {
+          reply: 'Dạ em hỗ trợ mình lên đơn được ạ. Em cần xác nhận sản phẩm, số điện thoại và địa chỉ giao hàng trước khi tạo đơn nhé.',
+          confidence: 0.98,
+          handoff: false,
+          handoffReason: null,
+          tags: ['Cần chốt đơn'],
+          retrievedProducts: [],
+          debug: {
+            intent: 'ORDER_INTENT',
+            orderWorkflow: 'collect_slots',
+            model: 'mock-order-workflow',
+            latencyMs: 30,
+          },
+        };
+      }
       return {
         reply: 'Dạ, em thấy mình đang có nhu cầu đặt mua sản phẩm. Em xin phép chuyển thông tin này cho bộ phận bán hàng hỗ trợ lên đơn nhanh nhất cho mình ạ.',
         confidence: 0.98,

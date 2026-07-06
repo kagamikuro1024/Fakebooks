@@ -35,6 +35,8 @@ export interface ChatRequestPayload {
     handoffWhenPhoneDetected: boolean;
     handoffWhenLowConfidence: boolean;
     minConfidence: number;
+    activeOrderWorkflow?: boolean;
+    activeOrderStatus?: string | null;
   };
 }
 

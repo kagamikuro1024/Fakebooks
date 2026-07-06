@@ -77,7 +77,7 @@ Sau khi `pnpm setup`, mở **`.env`** ở thư mục gốc và điền các key 
 | `AI_MODE` | Tuỳ chọn | `live` gọi AI core thật, `mock` chạy không cần AI (default `mock`). |
 | `AI_BASE_URL` | Tuỳ chọn | URL AI core FastAPI (default `http://localhost:8000`). |
 | `AI_API_KEY` | **Bắt buộc khi `AI_MODE=live`** | Shared secret giữa Express và AI core — **phải trùng** giá trị `AI_API_KEY` phía AI (cùng trường, trong cùng file `.env`). |
-| `AI_TIMEOUT_MS` | Tuỳ chọn | Timeout gọi `/v1/chat` (default `15000`). |
+| `AI_TIMEOUT_MS` | Tuỳ chọn | Timeout gọi `/v1/chat` (default `45000`; agent có thể qua 2 vòng LLM). |
 | `AI_IMAGE_TIMEOUT_MS` | Tuỳ chọn | Timeout gọi `/v1/chat/image` (default `60000`). |
 | `AI_MIN_CONFIDENCE` | Tuỳ chọn | Ngưỡng tự tin dưới thì handoff (default `0.65`). |
 | `AI_HISTORY_LIMIT` | Tuỳ chọn | Số tin gần nhất gửi cho AI làm ngữ cảnh (default `10`). |
