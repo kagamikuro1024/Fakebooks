@@ -61,6 +61,10 @@ class RetrievedProductDTO(BaseModel):
     imageUrl: Optional[str] = None
     status: str
     productUrl: Optional[str] = None
+    posVariationId: Optional[str] = None
+    posProductId: Optional[str] = None
+    posWarehouseId: Optional[str] = None
+    posVariationInfo: Optional[Dict[str, Any]] = None
 
 
 class OrderSlots(BaseModel):

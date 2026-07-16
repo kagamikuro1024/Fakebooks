@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import prisma from '../../lib/prisma';
 import { resolvePosGeoIds } from './pancake-pos.client';
 import { buildHandoffNote, buildPosIntroResult, buildPosInventoryResult, shouldRejectNonSalesIntent, submitConfirmedPosOrder } from './pancake.service';
-import { extractVietnameseLocation, mergeExplicitWardCorrection } from '../orders/order-workflow.service';
+import { extractVietnameseLocation, getMissingAddressParts, mergeExplicitWardCorrection } from '../orders/order-workflow.service';
 
 describe('Pancake POS sales replies', () => {
   it('rejects unrelated general chat instead of advertising the local catalog', () => {
@@ -105,9 +105,24 @@ describe('Pancake POS sales replies', () => {
     });
   });
 
+  it('accepts complete old and new address formats', () => {
+    expect(getMissingAddressParts('73 Trương Định', {})).toEqual(['phường/xã', 'tỉnh/thành phố']);
+    expect(getMissingAddressParts('73 Trương Định, Xuân Hòa, Hồ Chí Minh', {
+      commune: 'Xuân Hòa',
+      province: 'Hồ Chí Minh',
+    })).toEqual([]);
+    expect(getMissingAddressParts('38 Núi Thành, Phường 13, Quận Tân Bình, TP.HCM', {
+      commune: 'Phường 13',
+      district: 'Quận Tân Bình',
+      province: 'TP.HCM',
+    })).toEqual([]);
+  });
+
   it('submits a confirmed Public API order to Pancake POS', async () => {
-    vi.spyOn(prisma.conversation, 'findUnique').mockResolvedValue({ metadata: {} } as any);
-    vi.spyOn(prisma.conversation, 'update').mockResolvedValue({} as any);
+    vi.spyOn(prisma.conversation, 'findUnique').mockResolvedValue({
+      metadata: { pancakePosOrderId: 'POS-OLD', pancakePosOrderDraftId: 'draft-old' },
+    } as any);
+    const update = vi.spyOn(prisma.conversation, 'update').mockResolvedValue({} as any);
     vi.spyOn(axios, 'post').mockResolvedValue({ data: { data: { id: 'POS-123' } } });
 
     const result = await submitConfirmedPosOrder(
@@ -121,11 +136,23 @@ describe('Pancake POS sales replies', () => {
           posProductId: 'product-1',
           posWarehouseId: 'warehouse-1',
         }],
-        debug: { phone: '0877189925', address: '38 Núi Thành, phường 13, quận Tân Bình, TP. Hồ Chí Minh' },
+        debug: {
+          orderDraftId: 'draft-new',
+          phone: '0877189925',
+          address: '38 Núi Thành, phường 13, quận Tân Bình, TP. Hồ Chí Minh',
+        },
       } as any,
     );
 
     expect(axios.post).toHaveBeenCalledOnce();
+    expect(axios.post).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ custom_id: 'pancake-draft-new' }),
+      expect.any(Object),
+    );
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({
+      data: { metadata: expect.objectContaining({ pancakePosOrderId: 'POS-123', pancakePosOrderDraftId: 'draft-new' }) },
+    }));
     expect(result.reply).toContain('Mã đơn POS: POS-123');
   });
 });

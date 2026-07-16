@@ -447,11 +447,26 @@ function addressDisplayTokens(value: string | null): string[] {
     .filter((token) => token.length >= 2);
 }
 
-function isIncompleteAddress(value: string | null): boolean {
-  if (!value) return true;
+type AddressParts = NonNullable<AddressValidationResult['addressParts']>;
+
+function hasStreetAddress(value: string | null): boolean {
+  if (!value) return false;
   const compact = value.replace(/\s+/g, ' ').trim();
-  if (compact.length < 10) return true;
-  return addressDisplayTokens(value).length < 3;
+  return compact.length >= 6
+    && /(?:^|[\s,])\d+[a-z]?(?:\/\d+[a-z]?)?(?=\s|,|\.|$)/i.test(compact)
+    && addressDisplayTokens(value).length >= 3;
+}
+
+export function getMissingAddressParts(value: string | null, parts: AddressParts): string[] {
+  return [
+    ...(!hasStreetAddress(value) ? ['số nhà và tên đường'] : []),
+    ...(!normalizeSlotString(parts.commune) ? ['phường/xã'] : []),
+    ...(!normalizeSlotString(parts.province) ? ['tỉnh/thành phố'] : []),
+  ];
+}
+
+function isIncompleteAddress(value: string | null, parts: AddressParts): boolean {
+  return getMissingAddressParts(value, parts).length > 0;
 }
 
 function displayOrderAddress(rawAddress: string | null, normalizedAddress: string | null): string | null {
@@ -638,6 +653,27 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
     }
 
     if (slots?.confirmation === 'confirm') {
+      const missingAddressParts = getMissingAddressParts(
+        activeDraft.rawAddress,
+        activeDraft.addressValidation?.addressParts || {},
+      );
+      if (missingAddressParts.length) {
+        const updated = await saveDraft(activeDraft, {
+          status: 'ADDRESS_NEEDS_FIX',
+          normalizedAddress: null,
+          addressValidation: null,
+        });
+        return {
+          reply: `Dạ địa chỉ mình gửi còn thiếu ${missingAddressParts.join(' và ')} ạ. Mình gửi lại giúp em địa chỉ cũ đầy đủ có phường/xã, quận/huyện và tỉnh/thành phố trước khi em lên đơn nhé?`,
+          confidence: 0.95,
+          handoff: false,
+          handoffReason: null,
+          tags: ['Cần địa chỉ', 'Cần sửa địa chỉ'],
+          products: productsFromItems(items),
+          draft: { id: updated.id, status: updated.status },
+          debug: { orderWorkflow: 'incomplete_address_after_confirmation', orderDraftId: updated.id },
+        };
+      }
       const confirmedAddress = displayOrderAddress(activeDraft.rawAddress, activeDraft.normalizedAddress);
       const updated = await saveDraft(activeDraft, {
         status: 'CONFIRMED',
@@ -703,12 +739,22 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
       : [];
 
   const phone = normalizeSlotPhone(slots?.phone) || draft.phone;
-  const rawAddress = normalizeSlotString(slots?.address) || draft.rawAddress;
+  const slotAddress = normalizeSlotString(slots?.address);
+  const addressParts: AddressParts = {
+    province: normalizeSlotString(slots?.province),
+    district: normalizeSlotString(slots?.district),
+    commune: normalizeSlotString(slots?.commune),
+  };
+  const draftAddress = draft.rawAddress;
+  const rawAddress = draft.status === 'ADDRESS_NEEDS_FIX' && hasStreetAddress(draftAddress) && !hasStreetAddress(slotAddress)
+    ? [draftAddress, slotAddress, addressParts.commune, addressParts.province].filter(Boolean).join(', ')
+    : slotAddress || draftAddress;
+  const missingAddressParts = getMissingAddressParts(rawAddress, addressParts);
   let validation = draft.addressValidation as AddressValidationResult | null;
 
-  if (rawAddress && rawAddress !== draft.rawAddress && !isIncompleteAddress(rawAddress)) {
+  if (rawAddress && rawAddress !== draft.rawAddress && !isIncompleteAddress(rawAddress, addressParts)) {
     validation = withAddressParts(await validateShippingAddress(rawAddress), slots);
-  } else if (rawAddress && isIncompleteAddress(rawAddress)) {
+  } else if (rawAddress && isIncompleteAddress(rawAddress, addressParts)) {
     validation = null;
   }
 
@@ -757,7 +803,7 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
       totalAmount: totalAmount(items),
     });
     return {
-      reply: 'Dạ em có số điện thoại rồi ạ. Mình gửi giúp em địa chỉ giao hàng đầy đủ (số nhà, tên đường, quận/huyện, tỉnh/thành phố) để em kiểm tra trước khi lên đơn nhé?',
+      reply: 'Dạ mình cho em xin địa chỉ để em đặt hàng giúp mình ạ. Mình gửi giúp em địa chỉ cũ có số nhà, đường, phường/xã, quận/huyện và tỉnh/thành phố nha.',
       confidence: 0.9,
       handoff: false,
       handoffReason: null,
@@ -768,19 +814,19 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
     };
   }
 
-  if (isIncompleteAddress(rawAddress)) {
+  if (missingAddressParts.length) {
     const updated = await saveDraft(draft, {
       status: 'ADDRESS_NEEDS_FIX',
       customerName: input.conversation.customerName,
       phone,
-      rawAddress: null,
+      rawAddress,
       addressValidation: null,
       items,
       totalAmount: totalAmount(items),
     });
     return {
       reply:
-        'Dạ địa chỉ mình gửi còn thiếu thông tin ạ. Mình gửi giúp em địa chỉ đầy đủ gồm số nhà, tên đường, quận/huyện và tỉnh/thành phố (phường/xã thì có hay không đều được) để em lên đơn giao đúng chỗ nhé?',
+        `Dạ địa chỉ mình gửi còn thiếu ${missingAddressParts.join(' và ')} ạ. Mình gửi lại giúp em địa chỉ cũ đầy đủ có phường/xã, quận/huyện và tỉnh/thành phố nha.`,
       confidence: 0.9,
       handoff: false,
       handoffReason: null,
@@ -796,7 +842,7 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
   }
 
   if (validation.status === 'INVALID') {
-    if (!isIncompleteAddress(rawAddress)) {
+    if (!isIncompleteAddress(rawAddress, addressParts)) {
       const updated = await saveDraft(draft, {
         status: 'AWAITING_FINAL_CONFIRMATION',
         customerName: input.conversation.customerName,
@@ -829,7 +875,7 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
       totalAmount: totalAmount(items),
     });
     return {
-      reply: `Dạ em chưa kiểm tra được địa chỉ này: ${rawAddress}\n\nMình gửi lại giúp em địa chỉ đầy đủ hơn, gồm số nhà, đường, quận/huyện, tỉnh/thành phố (phường/xã thì có hay không đều được) nhé?`,
+      reply: `Dạ em chưa kiểm tra được địa chỉ này: ${rawAddress}\n\nMình gửi lại giúp em địa chỉ cũ đầy đủ có số nhà, đường, phường/xã, quận/huyện và tỉnh/thành phố nha.`,
       confidence: 0.9,
       handoff: false,
       handoffReason: null,

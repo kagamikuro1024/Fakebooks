@@ -657,7 +657,8 @@ export async function submitConfirmedPosOrder(
     select: { metadata: true },
   });
   const metadata = (order?.metadata as Record<string, any> | null) || {};
-  if (metadata.pancakePosOrderId) return result;
+  const orderDraftId = String(result.debug?.orderDraftId || '').trim();
+  if (metadata.pancakePosOrderId && metadata.pancakePosOrderDraftId === orderDraftId) return result;
 
   const phone = String(result.debug?.phone || '').trim();
   const address = String(result.debug?.address || '').trim();
@@ -690,7 +691,7 @@ export async function submitConfirmedPosOrder(
       ...geoIds,
     },
     warehouse_id: String(product.posWarehouseId || '').trim() || undefined,
-    custom_id: `pancake-${conversation.externalId || conversation.id}`,
+    custom_id: `pancake-${orderDraftId || conversation.id}`,
   });
   const body = response?.data ?? response;
   const orderId = String(body?.id || body?.order_id || body?.order?.id || body?.data?.id || '').trim();
@@ -698,7 +699,7 @@ export async function submitConfirmedPosOrder(
 
   await prisma.conversation.update({
     where: { id: conversation.id },
-    data: { metadata: { ...metadata, pancakePosOrderId: orderId } },
+    data: { metadata: { ...metadata, pancakePosOrderId: orderId, pancakePosOrderDraftId: orderDraftId } },
   });
   return {
     ...result,

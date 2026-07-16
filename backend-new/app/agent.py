@@ -169,4 +169,13 @@ class Agent:
             "quantity": quantity,
             "description": product.get("note_product") or "",
             "productUrl": None,
+            "posVariationId": str(row.get("id") or ""),
+            "posProductId": str(row.get("product_id") or ""),
+            "posWarehouseId": str((product.get("manipulation_warehouses") or [""])[0]),
+            "posVariationInfo": {
+                "name": str(product.get("name") or row.get("name") or ""),
+                "retail_price": price,
+                "weight": row.get("weight") or 0,
+                "fields": row.get("fields"),
+            },
         }

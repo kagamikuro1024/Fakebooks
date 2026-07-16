@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from app import llm
 from app.agent import Agent
-from app.contracts import ChatRequest
+from app.contracts import ChatRequest, RetrievedProductDTO
 
 
 class Response:
@@ -65,6 +65,20 @@ class AgentTest(unittest.TestCase):
 
         self.assertEqual(client.base_url, "https://llm.example/v1")
         self.assertEqual(client.model, "gemma-4-31b")
+
+    def test_pos_product_ids_survive_response_validation(self):
+        product = RetrievedProductDTO.model_validate(Agent._pos_product({
+            "id": "variation-1",
+            "product_id": "product-1",
+            "display_id": "POS-1",
+            "retail_price": 750500,
+            "remain_quantity": 4,
+            "product": {"name": "Quạt đứng Toshiba", "manipulation_warehouses": ["warehouse-1"]},
+        })).model_dump()
+
+        self.assertEqual(product["posVariationId"], "variation-1")
+        self.assertEqual(product["posProductId"], "product-1")
+        self.assertEqual(product["posWarehouseId"], "warehouse-1")
 
     def test_gemma_thought_is_removed_before_json_validation(self):
         self.assertEqual(

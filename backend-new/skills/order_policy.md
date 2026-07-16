@@ -26,8 +26,9 @@ This skill governs the collection and confirmation of order information.
    - Recipient phone number.
    - Delivery address.
 3. **Address Verification**:
-   - The address must contain at least: house number/street, district, and city/province.
-   - Do not require ward/commune (phường/xã), but accept it if provided.
+   - Accept both old addresses (house/street + ward/commune + district + city/province) and new two-level addresses (house/street + ward/commune + city/province).
+   - When asking for an address, request the old address format with phường/xã and quận/huyện because it maps most reliably to POS. Do not reject a complete new two-level address.
+   - Ask only for missing customer-provided parts. Never infer them or copy them from the assistant's/map's suggested address.
    - Copy address parts from the customer; never invent, rename, or silently normalize them. Marker words delimit components: in `38 nui thanh phuong 13 quan tan binh`, `Núi Thành` is the street, `phường 13` is the ward, and `quận Tân Bình` is the district.
    - A short address fragment sent after an order summary is a correction to that component. Merge it into the previously collected address and make the latest customer value authoritative; for example, `phuong tan binh` replaces the prior ward with `phường Tân Bình`. Do not retain the contradicted value, ask for the full address again, or request a component already present (`38` is already the house number).
    - Do not say that the system validated the address; refer to check as "shop đã kiểm tra". Never mention SerpApi, API, or validation systems.

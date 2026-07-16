@@ -17,9 +17,9 @@ Required information before confirmation:
 
 Vietnam address requirements:
 
-* Required: house number, street, district, city/province.
-* Ward/commune/phường/xã is optional.
-* Do not reject an address because ward is missing.
+* Required: house number, street, ward/commune/phường/xã, city/province.
+* District is optional for newer two-level addresses.
+* Ask only for location fields the customer has not supplied; never fill them from a map suggestion.
 * Do not ask customer to correct an old ward name unless they want to.
 
 Address validation rule:
@@ -34,7 +34,7 @@ After address check:
 
   * Show it to the customer.
   * Ask them to confirm.
-* If the system cannot verify the address, but the address has house number + street + district + city/province:
+* If the system cannot verify the address, but the address has house number + street + ward/commune + city/province:
 
   * Do not force customer to retype.
   * Show the original address in the order summary.

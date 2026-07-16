@@ -348,6 +348,9 @@ def _semantic_object_from_text(text: str) -> dict:
         "quantity": "quantity",
         "phone": "phone",
         "address": "address",
+        "province": "province",
+        "district": "district",
+        "commune": "commune",
         "confirmation": "confirmation",
         "wantsChange": "wantsChange",
         "needsHuman": "needsHuman",
@@ -488,6 +491,9 @@ def _clean_order_slots(raw: dict) -> dict:
         "quantity": int_or_none(raw.get("quantity")),
         "phone": text_or_none(raw.get("phone")),
         "address": text_or_none(raw.get("address")),
+        "province": text_or_none(raw.get("province")),
+        "district": text_or_none(raw.get("district")),
+        "commune": text_or_none(raw.get("commune")),
         "confirmation": confirmation,
         "wantsChange": bool_value(raw.get("wantsChange")),
         "needsHuman": bool_value(raw.get("needsHuman")),
@@ -505,6 +511,9 @@ def _empty_order_slots(reason: str, *, is_order_turn: bool = False) -> dict:
         "quantity": None,
         "phone": None,
         "address": None,
+        "province": None,
+        "district": None,
+        "commune": None,
         "confirmation": None,
         "wantsChange": False,
         "needsHuman": False,
@@ -529,15 +538,15 @@ def _interpret_order_turn_with_llm(request: ChatRequest, hits: list[SearchHit]) 
         "set selectedProductName to that previously recommended product name from recentHistory. "
         "Do not select a different product from matchingProducts just because it appears in fresh retrieval. "
         "Do not invent missing slots. If a slot is not clearly present, use null. "
-        "address must be the FULL delivery address the customer provided, copied verbatim. It must include at least "
-        "house number + street + district (quận/huyện) + city/province (tỉnh/thành phố). The ward/commune (phường/xã) "
-        "level is OPTIONAL — Vietnam merged/dissolved many wards in 2023-2025, so an address without a ward, or with an "
-        "outdated/renamed ward, is still complete and valid; do not null the address or ask for the ward in those cases. "
-        "If the customer only gave a fragment (e.g. a lone house number like '38', or only a street with no district/city), "
-        "set address to null so the workflow asks for the complete address. Never put a phone number, product code, "
+        "address must contain only delivery address text explicitly provided by the customer. Extract province, district, "
+        "and commune separately; never copy them from an assistant suggestion or infer them from a map result. The checkout "
+        "requires house number + street + commune/ward (phường/xã) + city/province (tỉnh/thành phố); district is optional. "
+        "If the current message only supplies missing address fields, combine them with earlier CUSTOMER address text. "
+        "Never put a phone number, product code, "
         "quantity, or ordinal into the address field. "
         "Fields: isOrderTurn boolean, selectedProductIndex integer 1-based or null, selectedProductName string or null, "
         "productCode string or null, quantity integer or null, phone string or null, address string or null, "
+        "province string or null, district string or null, commune string or null, "
         "confirmation 'confirm'|'reject'|null, wantsChange boolean, needsHuman boolean, confidence 0..1, reason string. "
         "Set isOrderTurn=true ONLY when the customer is actively progressing the current checkout: choosing a product for the order, giving a phone/address/quantity, confirming or cancelling the order, or answering a question the shop just asked during checkout. "
         "Set isOrderTurn=false when the customer asks a NEW product question that is not about proceeding the current order — e.g. 'shop có quạt không', 'mẫu nào rẻ nhất', 'so sánh cái 1 và 2', 'nồi cơm điện giá bao nhiêu'. These are product browsing, not order turns; leave all slots null. "
