@@ -13,6 +13,11 @@ export interface AddressValidationResult {
   locationType: string | null;
   partialMatch: boolean;
   resultTypes: string[];
+  addressParts?: {
+    province?: string | null;
+    district?: string | null;
+    commune?: string | null;
+  };
   message: string;
   raw?: unknown;
 }

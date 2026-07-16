@@ -92,7 +92,7 @@ export const AiDebugPanel: React.FC<AiDebugPanelProps> = ({ conversationId }) =>
 
       {retrievedProducts.length > 0 && (
         <div className="space-y-1.5 border-t border-fb-border/30 pt-3">
-          <span className="text-fb-text-muted block font-medium">Sản phẩm lấy từ Knowledge Base ({retrievedProducts.length}):</span>
+          <span className="text-fb-text-muted block font-medium">Sản phẩm lấy từ Pancake POS ({retrievedProducts.length}):</span>
           <div className="space-y-1 bg-fb-bg/40 p-2 rounded border border-fb-border/40 max-h-24 overflow-y-auto">
             {retrievedProducts.map((p, i) => (
               <div key={i} className="flex justify-between border-b border-gray-100/40 last:border-0 py-0.5">

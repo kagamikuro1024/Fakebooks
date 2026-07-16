@@ -1,8 +1,10 @@
 import axios from 'axios';
+import { ProductDTO } from '@fakebook/shared';
 import prisma from '../../lib/prisma';
 import { env } from '../../config/env';
 import { aiGateway } from '../ai-gateway';
 import {
+  addCustomerNote,
   fetchMessages,
   generatePageAccessToken,
   listTags,
@@ -13,47 +15,266 @@ import {
   PancakeInboundMessage,
   PancakeConversation,
 } from './pancake.client';
+import { createPosOrder, listPosInventory, resolvePosGeoIds } from './pancake-pos.client';
 import { getActiveOrderWorkflowState, maybeHandleOrderWorkflow, OrderWorkflowResult } from '../orders/order-workflow.service';
 
-const PAGE_ID = env.PANCAKE_PAGE_ID;
 const POLL_INTERVAL_MS = Math.max(3000, env.PANCAKE_POLL_INTERVAL_MS);
 const IS_ENABLED = env.PANCAKE_POLLING_ENABLED === 'true';
 const REPLY_ENABLED = env.PANCAKE_REPLY_ENABLED === 'true';
-const CHANNEL = env.PANCAKE_CHANNEL_NAME;
+const ASYNC_ACK_ENABLED = env.PANCAKE_ASYNC_ACK_ENABLED === 'true';
+const ASYNC_ACK_DELAY_MS = Math.max(0, env.PANCAKE_ASYNC_ACK_DELAY_MS);
+const ASYNC_ACK_MESSAGE = env.PANCAKE_ASYNC_ACK_MESSAGE.trim();
+const PROCESS_BACKLOG = env.PANCAKE_PROCESS_BACKLOG === 'true';
+const SERVICE_STARTED_AT_MS = Date.now();
+
+interface PancakePageConfig {
+  pageId: string;
+  pageName?: string;
+  pageAccessToken: string;
+  accessToken: string;
+  channelName: string;
+  productCode: string;
+  product: Partial<ProductDTO> | null;
+  needAssistanceTagId: string;
+  needAssistanceTagName: string;
+}
 
 let timer: NodeJS.Timeout | null = null;
 let isRunning = false;
-let cachedPageAccessToken: string | null = null;
-let cachedNeedAssistanceTagId: string | number | null = null;
+let warnedMissingPageConfig = false;
+let warnedDbPageConfigLoad = false;
+const initialPollCompletedByPage = new Map<string, boolean>();
+const cachedPageAccessTokens = new Map<string, string>();
+const cachedNeedAssistanceTagIds = new Map<string, string | number>();
+const productContextCache = new Map<string, ProductDTO[]>();
 
-async function getPageAccessToken(): Promise<string | null> {
-  if (cachedPageAccessToken) return cachedPageAccessToken;
-  if (!PAGE_ID) return null;
+function parseJsonEnv<T>(raw: string, fallback: T): T {
+  if (!raw.trim()) return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed as T;
+  } catch (err: any) {
+    console.warn(`[Pancake] Invalid JSON env value: ${err.message}`);
+    return fallback;
+  }
+}
 
-  if (env.PANCAKE_PAGE_ACCESS_TOKEN) {
-    cachedPageAccessToken = env.PANCAKE_PAGE_ACCESS_TOKEN;
-    return cachedPageAccessToken;
+function normalizePageConfig(raw: any): PancakePageConfig | null {
+  const pageId = String(raw?.pageId || raw?.page_id || raw?.id || '').trim();
+  if (!pageId) return null;
+  return {
+    pageId,
+    pageName: String(raw?.pageName || raw?.page_name || '').trim() || undefined,
+    pageAccessToken: String(raw?.pageAccessToken || raw?.page_access_token || '').trim(),
+    accessToken: String(raw?.accessToken || raw?.access_token || '').trim(),
+    channelName: String(raw?.channelName || raw?.channel_name || env.PANCAKE_CHANNEL_NAME || 'pancake').trim(),
+    productCode: String(raw?.productCode || raw?.product_code || '').trim(),
+    product: raw?.product && typeof raw.product === 'object' ? raw.product : null,
+    needAssistanceTagId: String(raw?.needAssistanceTagId || raw?.need_assistance_tag_id || env.PANCAKE_NEED_ASSISTANCE_TAG_ID || '').trim(),
+    needAssistanceTagName: String(raw?.needAssistanceTagName || raw?.need_assistance_tag_name || env.PANCAKE_NEED_ASSISTANCE_TAG_NAME || 'Need assistance').trim(),
+  };
+}
+
+function buildPageConfigs(): PancakePageConfig[] {
+  const parsed = parseJsonEnv<any>(env.PANCAKE_PAGES_JSON, null);
+  const rawPages: any[] = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.pages) ? parsed.pages : [];
+  const pages = rawPages.map(normalizePageConfig).filter((page): page is PancakePageConfig => !!page);
+  if (pages.length > 0) return pages;
+
+  const fallback = normalizePageConfig({
+    pageId: env.PANCAKE_PAGE_ID,
+    pageAccessToken: env.PANCAKE_PAGE_ACCESS_TOKEN,
+    accessToken: env.PANCAKE_ACCESS_TOKEN,
+    channelName: env.PANCAKE_CHANNEL_NAME,
+    productCode: env.PANCAKE_PRODUCT_CODE,
+    product: parseJsonEnv<Record<string, any> | null>(env.PANCAKE_PRODUCT_JSON, null),
+    needAssistanceTagId: env.PANCAKE_NEED_ASSISTANCE_TAG_ID,
+    needAssistanceTagName: env.PANCAKE_NEED_ASSISTANCE_TAG_NAME,
+  });
+  return fallback ? [fallback] : [];
+}
+
+const PAGE_CONFIGS = buildPageConfigs();
+const PAGE_CONFIG_BY_ID = new Map(PAGE_CONFIGS.map((page) => [page.pageId, page]));
+
+async function getPageConfigs(): Promise<PancakePageConfig[]> {
+  try {
+    const rows = await prisma.$queryRaw<
+      {
+        pageId: string;
+        pageName: string | null;
+        pageAccessToken: string | null;
+        accessToken: string | null;
+        channelName: string;
+        productCode: string | null;
+        product: Record<string, any> | null;
+        needAssistanceTagId: string | null;
+        needAssistanceTagName: string | null;
+      }[]
+    >`
+      SELECT
+        "page_id" AS "pageId",
+        "page_name" AS "pageName",
+        "page_access_token" AS "pageAccessToken",
+        "access_token" AS "accessToken",
+        "channel_name" AS "channelName",
+        "product_code" AS "productCode",
+        "product",
+        "need_assistance_tag_id" AS "needAssistanceTagId",
+        "need_assistance_tag_name" AS "needAssistanceTagName"
+      FROM "pancake_page_configs"
+      WHERE "enabled" = true
+      ORDER BY "created_at" ASC
+    `;
+    const pages = rows
+      .map((row) =>
+        normalizePageConfig({
+          pageId: row.pageId,
+          pageName: row.pageName,
+          pageAccessToken: row.pageAccessToken,
+          accessToken: row.accessToken,
+          channelName: row.channelName,
+          productCode: row.productCode,
+          product: row.product,
+          needAssistanceTagId: row.needAssistanceTagId,
+          needAssistanceTagName: row.needAssistanceTagName,
+        })
+      )
+      .filter((page): page is PancakePageConfig => !!page);
+
+    if (pages.length > 0) return pages;
+  } catch (err: any) {
+    if (!warnedDbPageConfigLoad) {
+      console.warn(`[Pancake] Could not load DB page configs; falling back to env config. ${err.message}`);
+      warnedDbPageConfigLoad = true;
+    }
   }
 
-  const userAccessToken = env.PANCAKE_ACCESS_TOKEN;
+  return PAGE_CONFIGS;
+}
+
+async function getConversationPage(conversation: { metadata?: any }): Promise<PancakePageConfig | null> {
+  const pageId = String((conversation.metadata as Record<string, any> | null)?.pancakePageId || '').trim();
+  const pages = await getPageConfigs();
+  return (pageId && pages.find((page) => page.pageId === pageId)) || PAGE_CONFIG_BY_ID.get(pageId) || pages[0] || PAGE_CONFIGS[0] || null;
+}
+
+function normalizeProductDTO(raw: Partial<ProductDTO> & Record<string, any>): ProductDTO | null {
+  const productCode = String(raw.productCode || raw.product_code || raw.id || '').trim();
+  const name = String(raw.name || raw.product_name || raw['Tên sản phẩm'] || '').trim();
+  if (!productCode || !name) return null;
+  return {
+    id: String(raw.id || productCode),
+    productCode,
+    name,
+    imageUrl: raw.imageUrl ?? raw.image_url ?? null,
+    imageSource: (raw.imageSource || raw.image_source || 'NONE') as ProductDTO['imageSource'],
+    quantity: Number(raw.quantity ?? raw['Số lượng'] ?? 1) || 0,
+    status: raw.status ?? raw['Trạng thái'] ?? 'Còn hàng',
+    description: raw.description ?? raw['Mô tả'] ?? null,
+    price: raw.price == null ? null : Number(raw.price),
+    discountPercent: raw.discountPercent == null ? null : Number(raw.discountPercent),
+    finalPrice: raw.finalPrice == null ? (raw.final_price == null ? null : Number(raw.final_price)) : Number(raw.finalPrice),
+    brand: raw.brand ?? raw['Thương hiệu'] ?? null,
+    warranty: raw.warranty ?? raw['Hạn bảo hành'] ?? null,
+    dimensions: raw.dimensions ?? raw['Kích thước'] ?? null,
+    color: raw.color ?? raw['Màu sắc'] ?? null,
+    source: raw.source ?? 'pancake-page',
+    productUrl: raw.productUrl ?? raw.product_url ?? null,
+  };
+}
+
+function prismaProductToDTO(product: any): ProductDTO {
+  return {
+    id: product.id,
+    productCode: product.productCode,
+    name: product.name,
+    imageUrl: product.imageUrl,
+    imageSource: product.imageSource,
+    quantity: product.quantity,
+    status: product.status,
+    description: product.description,
+    price: product.price == null ? null : Number(product.price),
+    discountPercent: product.discountPercent == null ? null : Number(product.discountPercent),
+    finalPrice: product.finalPrice == null ? null : Number(product.finalPrice),
+    brand: product.brand,
+    warranty: product.warranty,
+    dimensions: product.dimensions,
+    color: product.color,
+    source: product.source,
+    productUrl: product.productUrl,
+  };
+}
+
+async function getProductContext(page: PancakePageConfig): Promise<ProductDTO[]> {
+  if (productContextCache.has(page.pageId)) return productContextCache.get(page.pageId) || [];
+
+  const inline = page.product ? normalizeProductDTO(page.product as any) : null;
+  if (inline) {
+    productContextCache.set(page.pageId, [inline]);
+    return [inline];
+  }
+
+  if (!page.productCode) {
+    productContextCache.set(page.pageId, []);
+    return [];
+  }
+
+  const product = await prisma.product.findFirst({
+    where: { OR: [{ id: page.productCode }, { productCode: page.productCode }] },
+  });
+  if (!product) {
+    console.warn(`[Pancake] Product not found for page ${page.pageId}: ${page.productCode}`);
+    productContextCache.set(page.pageId, []);
+    return [];
+  }
+
+  const dto = prismaProductToDTO(product);
+  productContextCache.set(page.pageId, [dto]);
+  return [dto];
+}
+
+async function getPageAccessToken(page: PancakePageConfig): Promise<string | null> {
+  const cached = cachedPageAccessTokens.get(page.pageId);
+  if (cached) return cached;
+
+  if (page.pageAccessToken) {
+    cachedPageAccessTokens.set(page.pageId, page.pageAccessToken);
+    return page.pageAccessToken;
+  }
+
+  const userAccessToken = page.accessToken;
   if (!userAccessToken) {
-    console.warn('[Pancake] PANCAKE_ACCESS_TOKEN is not set; cannot generate page access token.');
+    console.warn(`[Pancake] No access token configured for page ${page.pageId}; cannot generate page access token.`);
     return null;
   }
 
   try {
-    cachedPageAccessToken = await generatePageAccessToken(PAGE_ID, userAccessToken);
-    console.log('[Pancake] Generated page access token successfully.');
-    return cachedPageAccessToken;
+    const token = await generatePageAccessToken(page.pageId, userAccessToken);
+    cachedPageAccessTokens.set(page.pageId, token);
+    console.log(`[Pancake] Generated page access token successfully for page ${page.pageId}.`);
+    return token;
   } catch (err: any) {
-    console.error('[Pancake] Failed to generate page access token:', err.message);
+    console.error(`[Pancake] Failed to generate page access token for page ${page.pageId}:`, err.message);
     return null;
   }
 }
 
+export function invalidatePancakeRuntimeCache(pageId?: string) {
+  if (!pageId) {
+    cachedPageAccessTokens.clear();
+    cachedNeedAssistanceTagIds.clear();
+    productContextCache.clear();
+    return;
+  }
+
+  cachedPageAccessTokens.delete(pageId);
+  cachedNeedAssistanceTagIds.delete(pageId);
+  productContextCache.delete(pageId);
+}
+
 export function invalidatePageAccessToken() {
-  cachedPageAccessToken = null;
-  cachedNeedAssistanceTagId = null;
+  invalidatePancakeRuntimeCache();
 }
 
 function normalizeLabel(value: string): string {
@@ -66,47 +287,75 @@ function normalizeLabel(value: string): string {
     .trim();
 }
 
-async function resolveNeedAssistanceTagId(pageAccessToken: string): Promise<string | number | null> {
-  if (env.PANCAKE_NEED_ASSISTANCE_TAG_ID) return env.PANCAKE_NEED_ASSISTANCE_TAG_ID;
-  if (cachedNeedAssistanceTagId) return cachedNeedAssistanceTagId;
-  if (!PAGE_ID) return null;
+async function resolveNeedAssistanceTagId(page: PancakePageConfig, pageAccessToken: string): Promise<string | number | null> {
+  if (page.needAssistanceTagId) return page.needAssistanceTagId;
+  const cached = cachedNeedAssistanceTagIds.get(page.pageId);
+  if (cached) return cached;
 
-  const desired = normalizeLabel(env.PANCAKE_NEED_ASSISTANCE_TAG_NAME || 'Need assistance');
+  const desired = normalizeLabel(page.needAssistanceTagName || 'Need assistance');
   try {
-    const tags = await listTags(PAGE_ID, pageAccessToken);
+    const tags = await listTags(page.pageId, pageAccessToken);
     const match = tags.find((tag) => {
       const label = String(tag.text || tag.name || '');
       return label && normalizeLabel(label) === desired;
     });
     if (!match) {
-      console.warn(`[Pancake] Need-assistance tag not found: "${env.PANCAKE_NEED_ASSISTANCE_TAG_NAME}".`);
+      console.warn(`[Pancake] Need-assistance tag not found on page ${page.pageId}: "${page.needAssistanceTagName}".`);
       return null;
     }
-    cachedNeedAssistanceTagId = match.id;
-    return cachedNeedAssistanceTagId;
+    cachedNeedAssistanceTagIds.set(page.pageId, match.id);
+    return match.id;
   } catch (err: any) {
-    console.error('[Pancake] Failed to list tags:', err.message);
+    console.error(`[Pancake] Failed to list tags for page ${page.pageId}:`, err.message);
     return null;
   }
 }
 
 export async function tagPancakeConversationNeedAssistance(
-  conversation: { id?: string; externalId: string | null; metadata?: any },
+  conversation: { id?: string; externalId: string | null; customerName?: string | null; metadata?: any },
   reason?: string | null
 ): Promise<void> {
-  if (!conversation.externalId || !PAGE_ID) return;
+  if (!conversation.externalId) return;
 
-  const token = await getPageAccessToken();
+  const page = await getConversationPage(conversation);
+  if (!page) return;
+
+  const token = await getPageAccessToken(page);
   if (!token) return;
 
-  const tagId = await resolveNeedAssistanceTagId(token);
-  if (!tagId) return;
+  const tagId = await resolveNeedAssistanceTagId(page, token);
+  if (tagId) {
+    try {
+      await updateConversationTag(page.pageId, conversation.externalId, token, tagId, 'add');
+      console.log(`[Pancake] Tagged ${conversation.externalId} on page ${page.pageId} as need assistance${reason ? ` (${reason})` : ''}.`);
+    } catch (err: any) {
+      console.error(`[Pancake] Failed to tag ${conversation.externalId}:`, err.message);
+    }
+  }
+
+  const metadata = (conversation.metadata as Record<string, any> | null) || {};
+  const pageCustomerId = String(metadata.pancakePageCustomerId || '').trim();
+  const turnStartedAt = String(metadata.pancakeBotTurnStartedAt || '').trim();
+  if (!conversation.id || !pageCustomerId || !turnStartedAt) return;
 
   try {
-    await updateConversationTag(PAGE_ID, conversation.externalId, token, tagId, 'add');
-    console.log(`[Pancake] Tagged ${conversation.externalId} as need assistance${reason ? ` (${reason})` : ''}.`);
+    const messages = await prisma.message.findMany({
+      where: {
+        conversationId: conversation.id,
+        senderType: { in: ['CUSTOMER', 'AI'] },
+        createdAt: { gte: new Date(turnStartedAt) },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+    await addCustomerNote(
+      page.pageId,
+      pageCustomerId,
+      token,
+      buildHandoffNote(conversation.customerName || 'Khách hàng', reason, messages)
+    );
+    console.log(`[Pancake] Added current-turn handoff note for ${conversation.externalId}.`);
   } catch (err: any) {
-    console.error(`[Pancake] Failed to tag ${conversation.externalId}:`, err.message);
+    console.error(`[Pancake] Failed to add handoff note for ${conversation.externalId}:`, err.message);
   }
 }
 
@@ -121,10 +370,13 @@ function stripHtml(html: string): string {
     .trim();
 }
 
-function isCustomerMessage(msg: PancakeInboundMessage): boolean {
+function isCustomerMessage(page: PancakePageConfig, msg: PancakeInboundMessage): boolean {
   // Skip messages sent by page staff / automated systems / our own replies.
   const from = msg.from || {};
+  if (String(from.id || '') === String(page.pageId)) return false;
+  if (msg.page_id && String(from.id || '') === String(msg.page_id)) return false;
   if (from.admin_id || from.uid) return false;
+  if (from.admin_name) return false;
   if (from.ai_generated || from.is_automated) return false;
   // Customer messages come from the conversation owner and lack admin ids.
   return true;
@@ -154,12 +406,60 @@ async function downloadImage(url: string): Promise<{ buffer: Buffer; mimetype: s
   }
 }
 
-async function upsertPancakeConversation(pancakeConv: PancakeConversation) {
+function insertedAtMs(value: string | number | null | undefined): number | null {
+  if (!value) return null;
+  const raw = String(value).trim();
+  if (/^\d+(?:\.\d+)?$/.test(raw)) {
+    const numeric = Number(raw);
+    return numeric < 1_000_000_000_000 ? numeric * 1000 : numeric;
+  }
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function compareInsertedAt(left: string | number | null | undefined, right: string | number | null | undefined): number {
+  const leftMs = insertedAtMs(left);
+  const rightMs = insertedAtMs(right);
+  if (leftMs != null && rightMs != null) return leftMs - rightMs;
+  return String(left || '').localeCompare(String(right || ''));
+}
+
+function isInsertedAfter(value: string | number | null | undefined, cursor: string): boolean {
+  return compareInsertedAt(value, cursor) > 0;
+}
+
+function newestInsertedAt(messages: PancakeInboundMessage[]): string | null {
+  let newest: string | null = null;
+  for (const msg of messages) {
+    if (!msg.inserted_at) continue;
+    if (!newest || compareInsertedAt(msg.inserted_at, newest) > 0) {
+      newest = msg.inserted_at;
+    }
+  }
+  return newest;
+}
+
+function newestInsertedAtAtOrBefore(messages: PancakeInboundMessage[], cursorMs: number): string | null {
+  let newest: string | null = null;
+  for (const msg of messages) {
+    const msgMs = insertedAtMs(msg.inserted_at);
+    if (msgMs == null || msgMs > cursorMs) continue;
+    if (!newest || compareInsertedAt(msg.inserted_at, newest) > 0) {
+      newest = msg.inserted_at;
+    }
+  }
+  return newest;
+}
+
+async function upsertPancakeConversation(page: PancakePageConfig, pancakeConv: PancakeConversation) {
   const externalId = pancakeConv.id;
   const customer = pancakeConv.from || { id: '', name: 'Khách hàng' };
 
   const existing = await prisma.conversation.findFirst({
-    where: { externalId },
+    where: {
+      externalId,
+      metadata: { path: ['pancakePageId'], equals: page.pageId },
+    },
   });
 
   if (existing) {
@@ -170,7 +470,11 @@ async function upsertPancakeConversation(pancakeConv: PancakeConversation) {
         customerName: customer.name || existing.customerName,
         metadata: {
           ...(existing.metadata as Record<string, any>),
-          pancakePageId: PAGE_ID,
+          pancakePageId: page.pageId,
+          pancakeChannelName: page.channelName,
+          pancakeConversationId: externalId,
+          pancakePageCustomerId: customer.page_customer_id || (existing.metadata as any)?.pancakePageCustomerId || null,
+          pancakeProductCode: page.productCode || (page.product as any)?.productCode || null,
         },
       },
     });
@@ -185,9 +489,14 @@ async function upsertPancakeConversation(pancakeConv: PancakeConversation) {
       status: 'BOT',
       lastMessage: pancakeConv.snippet || 'Cuộc hội thoại từ Pancake',
       metadata: {
-        pancakePageId: PAGE_ID,
+        pancakePageId: page.pageId,
+        pancakeChannelName: page.channelName,
+        pancakeConversationId: externalId,
+        pancakePageCustomerId: customer.page_customer_id || null,
+        pancakeBotTurnStartedAt: nowIso,
+        pancakeProductCode: page.productCode || (page.product as any)?.productCode || null,
         trackingStartedAt: nowIso,
-        lastProcessedInsertedAt: nowIso,
+        lastProcessedInsertedAt: new Date(0).toISOString(),
       },
     },
   });
@@ -215,6 +524,11 @@ interface AutomationResult {
   debug?: Record<string, any>;
 }
 
+interface AsyncAckController {
+  cancel(): void;
+  wasSent(): boolean;
+}
+
 function orderWorkflowToAutomationResult(result: OrderWorkflowResult): AutomationResult {
   return {
     reply: result.reply,
@@ -227,7 +541,233 @@ function orderWorkflowToAutomationResult(result: OrderWorkflowResult): Automatio
   };
 }
 
+function isPosPurchaseConfirmation(text: string): boolean {
+  return /^(?:có|co|cos|yes|ok|okay|được|duoc|mua(?: ngay)?|chốt|chot)(?:\s|!|\.|$)/i.test(text.trim());
+}
+
+export function shouldRejectNonSalesIntent(intent: string | undefined, text: string): boolean {
+  return intent === 'GENERAL_CHAT';
+}
+
+export function buildHandoffNote(
+  customerName: string,
+  reason: string | null | undefined,
+  messages: Array<{ senderType: string; content: string }>
+): string {
+  const customerMessages = messages
+    .filter((message) => message.senderType === 'CUSTOMER')
+    .map((message) => message.content.trim())
+    .filter(Boolean);
+  return [
+    `AI handoff — ${customerName}`,
+    `Lý do: ${reason || 'Không rõ'}`,
+    `Nhu cầu lượt này: ${customerMessages.join(' → ') || 'Chưa có nội dung'}`,
+  ].join('\n');
+}
+
+function extractPosOrderDetails(text: string): { quantity?: number; phone?: string; address?: string } {
+  const quantityMatch = text.match(/\b(\d{1,2})\s*(?:cái|chiếc|sp|sản phẩm)\b/i);
+  const phone = text.match(/\b(0\d{9,10})\b/)?.[1];
+  const address = text.match(/\b(?:về|tới|đến|ship\s+về|giao\s+về)\s+(.+?)(?:\s+(?:nhé|nha|ạ|a))?$/i)?.[1]?.trim();
+  return {
+    quantity: quantityMatch ? Number(quantityMatch[1]) : undefined,
+    phone,
+    address,
+  };
+}
+
+export function buildPosInventoryResult(response: any): AutomationResult {
+  const items = Array.isArray(response?.data) ? response.data : Array.isArray(response?.data?.data) ? response.data.data : [];
+  const products = items.map((item: any) => {
+  const product = item?.product || {};
+  const name = String(product.name || item?.name || '').trim();
+  const productCode = String(item.display_id || product.display_id || item.id || '').trim();
+  const price = Number(item.retail_price ?? 0);
+  const quantity = Number(item.remain_quantity ?? 0);
+    return {
+    id: String(item.id || productCode),
+    productCode,
+    name,
+    imageUrl: product.image || null,
+    imageSource: product.image ? 'URL' : 'NONE',
+    quantity,
+    status: quantity > 0 ? 'Còn hàng' : 'Hết hàng',
+    description: product.note_product || null,
+    price: Number.isFinite(price) ? price : null,
+    discountPercent: null,
+    finalPrice: Number.isFinite(price) ? price : null,
+    brand: null,
+    warranty: null,
+    dimensions: null,
+    color: null,
+    source: 'pancake-pos',
+    productUrl: null,
+    posVariationId: String(item.id || ''),
+    posProductId: String(item.product_id || ''),
+    posWarehouseId: String(item.product?.manipulation_warehouses?.[0] || ''),
+    posVariationInfo: {
+      name,
+      retail_price: price,
+      weight: item.weight || 0,
+      fields: item.fields || null,
+    },
+  };
+  }).filter((product: any) => product.name).slice(0, 3);
+
+  const lines = products.map((product: any, index: number) =>
+    `${index + 1}. ${product.name} (${Number(product.finalPrice || 0).toLocaleString('vi-VN')}đ, tồn kho: ${product.quantity})`
+  );
+  const reply = products.length
+    ? `Dạ shop đang có trên Pancake POS:\n\n${lines.join('\n')}\n\nMình muốn lấy mẫu nào ạ?`
+    : 'Dạ em chưa tìm thấy sản phẩm phù hợp trong kho Pancake POS ạ.';
+
+  return {
+    reply,
+    confidence: 1,
+    handoff: false,
+    handoffReason: null,
+    tags: [],
+    retrievedProducts: products,
+    debug: { source: 'pancake-pos-inventory', shopId: env.PANCAKE_POS_SHOP_ID },
+  };
+}
+
+export function buildPosIntroResult(response: any, productCode: string): AutomationResult {
+  const inventory = buildPosInventoryResult(response);
+  const product = inventory.retrievedProducts.find(
+    (item) => item.productCode.toLowerCase() === productCode.toLowerCase()
+  );
+  return product
+    ? {
+        ...inventory,
+        reply: `Dạ shop bên em đang bán ${product.name}. Mình có muốn mua không ạ?`,
+        retrievedProducts: [product],
+        debug: { ...inventory.debug, source: 'pancake-pos-intro' },
+      }
+    : { ...inventory, retrievedProducts: [] };
+}
+
+export async function submitConfirmedPosOrder(
+  page: { pageId?: string },
+  conversation: { id: string; externalId: string | null; customerName: string | null },
+  result: AutomationResult
+): Promise<AutomationResult> {
+  const order = await prisma.conversation.findUnique({
+    where: { id: conversation.id },
+    select: { metadata: true },
+  });
+  const metadata = (order?.metadata as Record<string, any> | null) || {};
+  if (metadata.pancakePosOrderId) return result;
+
+  const phone = String(result.debug?.phone || '').trim();
+  const address = String(result.debug?.address || '').trim();
+  const products = result.retrievedProducts || [];
+  const product = products[0] as any;
+  const variationId = String(product?.posVariationId || '').trim();
+  const productId = String(product?.posProductId || '').trim();
+  if (!phone || !address || !variationId || !productId) {
+    throw new Error('Thiếu sản phẩm POS, số điện thoại hoặc địa chỉ giao hàng.');
+  }
+
+  const addressParts = result.debug?.addressValidation?.addressParts;
+  const geoIds = addressParts?.province ? await resolvePosGeoIds(addressParts) : {};
+  const response = await createPosOrder({
+    bill_full_name: conversation.customerName || 'Khách hàng',
+    bill_phone_number: phone,
+    conversation_id: conversation.externalId || conversation.id,
+    page_id: page.pageId || undefined,
+    items: [{
+      quantity: Math.max(1, Number(product.quantity || 1)),
+      variation_id: variationId,
+      product_id: productId,
+      variation_info: product.posVariationInfo,
+    }],
+    shipping_address: {
+      address,
+      full_address: address,
+      full_name: conversation.customerName || 'Khách hàng',
+      phone_number: phone,
+      ...geoIds,
+    },
+    warehouse_id: String(product.posWarehouseId || '').trim() || undefined,
+    custom_id: `pancake-${conversation.externalId || conversation.id}`,
+  });
+  const body = response?.data ?? response;
+  const orderId = String(body?.id || body?.order_id || body?.order?.id || body?.data?.id || '').trim();
+  if (!orderId) throw new Error('POS không trả về mã đơn hàng.');
+
+  await prisma.conversation.update({
+    where: { id: conversation.id },
+    data: { metadata: { ...metadata, pancakePosOrderId: orderId } },
+  });
+  return {
+    ...result,
+    reply: `${result.reply}\n\nMã đơn POS: ${orderId}`,
+    debug: { ...result.debug, posOrderId: orderId },
+  };
+}
+
+function noopAsyncAck(): AsyncAckController {
+  return {
+    cancel() {},
+    wasSent() {
+      return false;
+    },
+  };
+}
+
+function scheduleAsyncAck(
+  page: PancakePageConfig,
+  conversation: { id: string; externalId: string | null },
+  pageAccessToken: string,
+  sourceMessageId: string,
+  sourceType: 'text' | 'image'
+): AsyncAckController {
+  if (!REPLY_ENABLED || !ASYNC_ACK_ENABLED || !ASYNC_ACK_MESSAGE || !conversation.externalId) {
+    return noopAsyncAck();
+  }
+
+  let cancelled = false;
+  let sent = false;
+  const timer = setTimeout(() => {
+    if (cancelled) return;
+    sent = true;
+    void (async () => {
+      try {
+        await prisma.message.create({
+          data: {
+            conversationId: conversation.id,
+            senderType: 'AI',
+            content: ASYNC_ACK_MESSAGE,
+            messageType: 'text',
+            metadata: { asyncAck: true, sourceMessageId, sourceType } as any,
+          },
+        });
+        await prisma.conversation.update({
+          where: { id: conversation.id },
+          data: { lastMessage: ASYNC_ACK_MESSAGE },
+        });
+        await replyInbox(page.pageId, conversation.externalId || '', ASYNC_ACK_MESSAGE, pageAccessToken);
+        console.log(`[Pancake] Sent async ack to ${conversation.externalId} on page ${page.pageId}`);
+      } catch (err: any) {
+        console.error(`[Pancake] Failed to send async ack to ${conversation.externalId}:`, err.message);
+      }
+    })();
+  }, ASYNC_ACK_DELAY_MS);
+
+  return {
+    cancel() {
+      cancelled = true;
+      clearTimeout(timer);
+    },
+    wasSent() {
+      return sent;
+    },
+  };
+}
+
 async function persistPancakeAutomationResult(
+  page: PancakePageConfig,
   conversation: { id: string; externalId: string | null; status: string; fakeUserId: string | null; customerName: string | null },
   userMessage: string,
   result: AutomationResult,
@@ -264,8 +804,8 @@ async function persistPancakeAutomationResult(
 
   if (REPLY_ENABLED) {
     try {
-      await replyInbox(PAGE_ID, conversation.externalId || '', result.reply, pageAccessToken);
-      console.log(`[Pancake] Replied to ${conversation.externalId}`);
+      await replyInbox(page.pageId, conversation.externalId || '', result.reply, pageAccessToken);
+      console.log(`[Pancake] Replied to ${conversation.externalId} on page ${page.pageId}`);
     } catch (err: any) {
       console.error(`[Pancake] Failed to send reply to ${conversation.externalId}:`, err.message);
     }
@@ -288,7 +828,15 @@ async function persistPancakeAutomationResult(
 }
 
 async function handleTextMessage(
-  conversation: { id: string; externalId: string | null; status: string; fakeUserId: string | null; customerName: string | null },
+  page: PancakePageConfig,
+  conversation: {
+    id: string;
+    externalId: string | null;
+    status: string;
+    fakeUserId: string | null;
+    customerName: string | null;
+    handoffReason?: string | null;
+  },
   msg: PancakeInboundMessage,
   pageAccessToken: string
 ) {
@@ -300,7 +848,15 @@ async function handleTextMessage(
   });
   if (alreadyExists) return;
 
-  await prisma.message.create({
+  const conversationState = await prisma.conversation.findUnique({
+    where: { id: conversation.id },
+    select: { metadata: true },
+  });
+  const conversationMetadata = (conversationState?.metadata as Record<string, any> | null) || {};
+  const posProduct = conversationMetadata.pancakePosProduct as ProductDTO | null;
+  const posPurchaseConfirmation = Boolean(posProduct && isPosPurchaseConfirmation(text));
+
+  const customerMessage = await prisma.message.create({
     data: {
       conversationId: conversation.id,
       externalId: msg.id,
@@ -312,29 +868,74 @@ async function handleTextMessage(
 
   await prisma.conversation.update({
     where: { id: conversation.id },
-    data: { lastMessage: text },
+    data: {
+      lastMessage: text,
+      metadata: {
+        ...conversationMetadata,
+        pancakePageCustomerId: msg.from?.page_customer_id || conversationMetadata.pancakePageCustomerId || null,
+        pancakeBotTurnStartedAt: conversationMetadata.pancakeBotTurnStartedAt || customerMessage.createdAt.toISOString(),
+      },
+    },
   });
 
   if (conversation.status !== 'BOT') {
-    console.log(`[Pancake] Conversation ${conversation.id} is ${conversation.status}; skipping AI reply.`);
+    console.log(
+      `[Pancake] Conversation ${conversation.externalId || conversation.id} is ${conversation.status}` +
+        ` (handoff=${conversation.handoffReason || 'none'}); saved customer message, skipped AI reply.`
+    );
     return;
+  }
+
+  const posEnabled = Boolean(env.PANCAKE_POS_API_KEY && env.PANCAKE_POS_SHOP_ID);
+  if (posEnabled && page.productCode && !conversationMetadata.pancakePosIntroSent) {
+    const intro = buildPosIntroResult(
+      await listPosInventory({ search: page.productCode, pageNumber: 1, pageSize: 20 }),
+      page.productCode
+    );
+    if (intro.retrievedProducts.length) {
+      const latestState = await prisma.conversation.findUnique({
+        where: { id: conversation.id },
+        select: { metadata: true },
+      });
+      await prisma.conversation.update({
+        where: { id: conversation.id },
+        data: {
+          metadata: {
+            ...((latestState?.metadata as Record<string, any> | null) || {}),
+            pancakePosIntroSent: true,
+            pancakePosProduct: intro.retrievedProducts[0],
+          },
+        },
+      });
+      await persistPancakeAutomationResult(
+        page,
+        conversation,
+        text,
+        intro,
+        { source: 'pancake-pos-intro', productCode: page.productCode },
+        pageAccessToken
+      );
+      return;
+    }
   }
 
   const history = await buildHistory(conversation.id);
   const orderWorkflowState = await getActiveOrderWorkflowState(conversation.id);
+  const productContext = posEnabled ? [] : await getProductContext(page);
   const payload = {
     conversationId: conversation.id,
     customer: {
       id: conversation.fakeUserId || msg.from?.id || 'anonymous',
       name: conversation.customerName || msg.from?.name || 'Khách hàng',
     },
-    channel: CHANNEL,
+    channel: page.channelName,
     message: {
       id: msg.id,
       text,
       type: 'text' as const,
       timestamp: msg.inserted_at,
     },
+    productContext,
     conversationHistory: history,
     businessRules: {
       allowCreateOrder: env.ORDER_FLOW_ENABLED === 'true',
@@ -348,29 +949,132 @@ async function handleTextMessage(
   };
 
   const start = Date.now();
-  const result = await aiGateway.chat(payload);
-  const orderResult = await maybeHandleOrderWorkflow({
-    conversation,
-    text,
-    allowStart: true,
-    aiResult: result,
-  });
-  const finalResult: AutomationResult = orderResult
-    ? orderWorkflowToAutomationResult(orderResult)
-    : result;
+  const asyncAck = noopAsyncAck();
+  try {
+    const result = await aiGateway.chat(payload);
+    const intent = String(result.debug?.intent || result.debug?.classifiedIntent || '');
+    if (shouldRejectNonSalesIntent(intent, text)) {
+      await persistPancakeAutomationResult(
+        page,
+        conversation,
+        text,
+        {
+          reply: 'Dạ em chỉ hỗ trợ tư vấn và mua các sản phẩm đang có trong kho shop ạ.',
+          confidence: 1,
+          handoff: false,
+          handoffReason: null,
+          tags: [],
+          retrievedProducts: [],
+          debug: { ...result.debug, source: 'sales-scope-guard' },
+        },
+        payload,
+        pageAccessToken,
+        Date.now() - start
+      );
+      return;
+    }
+    if (posEnabled && intent === 'PRODUCT_SEARCH') {
+      const customerSearch = String(result.debug?.intentSearchQuery || text).trim();
+      const posResult = buildPosInventoryResult(
+        await listPosInventory({ search: customerSearch, pageNumber: 1, pageSize: 20 })
+      );
+      const latestState = await prisma.conversation.findUnique({
+        where: { id: conversation.id },
+        select: { metadata: true },
+      });
+      await prisma.conversation.update({
+        where: { id: conversation.id },
+        data: {
+          metadata: {
+            ...((latestState?.metadata as Record<string, any> | null) || {}),
+            pancakePosProduct: posResult.retrievedProducts[0] || null,
+          },
+        },
+      });
+      await persistPancakeAutomationResult(
+        page,
+        conversation,
+        text,
+        posResult,
+        { ...payload, source: 'pancake-pos-search' },
+        pageAccessToken,
+        Date.now() - start
+      );
+      return;
+    }
+    const posOrderDetails = posPurchaseConfirmation ? extractPosOrderDetails(text) : {};
+    const orderAiResult = posPurchaseConfirmation && posProduct
+      ? {
+          ...result,
+          retrievedProducts: [posProduct],
+          debug: {
+            ...(result.debug || {}),
+            intent: 'ORDER_INTENT',
+            orderSlots: {
+              ...(result.debug?.orderSlots || {}),
+              isOrderTurn: true,
+              productCode: posProduct.productCode,
+              selectedProductIndex: 1,
+              selectedProductName: posProduct.name,
+              quantity: posOrderDetails.quantity || result.debug?.orderSlots?.quantity,
+              phone: posOrderDetails.phone || result.debug?.orderSlots?.phone,
+              address: posOrderDetails.address || result.debug?.orderSlots?.address,
+              confidence: 1,
+            },
+          },
+        }
+      : result;
+    const orderResult = await maybeHandleOrderWorkflow({
+      conversation,
+      text,
+      allowStart: true,
+      aiResult: orderAiResult,
+    });
+    let finalResult: AutomationResult = orderResult
+      ? orderWorkflowToAutomationResult(orderResult)
+      : result;
+    if (orderResult?.debug?.orderWorkflow === 'confirmed') {
+      try {
+        finalResult = await submitConfirmedPosOrder(page, conversation, finalResult);
+      } catch (error: any) {
+        console.error(`[Pancake POS] Failed to create confirmed order: ${error.message}`);
+        finalResult = {
+          ...finalResult,
+          reply: 'Dạ đơn đã đủ thông tin nhưng hệ thống POS chưa nhận được đơn. Em chuyển nhân viên kiểm tra và lên đơn giúp mình ngay ạ.',
+          handoff: true,
+          handoffReason: 'POS_ORDER_ERROR',
+          tags: [...finalResult.tags, 'Lỗi tạo đơn POS'],
+          debug: { ...finalResult.debug, posOrderError: error.message },
+        };
+      }
+    }
 
-  await persistPancakeAutomationResult(
-    conversation,
-    text,
-    finalResult,
-    orderResult ? { aiPayload: payload, aiResult: result, source: 'order-workflow', phase: 'ai_order_intent' } : payload,
-    pageAccessToken,
-    Date.now() - start
-  );
+    await persistPancakeAutomationResult(
+      page,
+      conversation,
+      text,
+      finalResult,
+      orderResult
+        ? { aiPayload: payload, aiResult: result, source: 'order-workflow', phase: 'ai_order_intent', asyncAckSent: asyncAck.wasSent() }
+        : { ...payload, asyncAckSent: asyncAck.wasSent() },
+      pageAccessToken,
+      Date.now() - start
+    );
+  } finally {
+    asyncAck.cancel();
+  }
 }
 
 async function handleImageMessage(
-  conversation: { id: string; status: string; externalId: string | null; fakeUserId: string | null; customerName: string | null },
+  page: PancakePageConfig,
+  conversation: {
+    id: string;
+    status: string;
+    externalId: string | null;
+    fakeUserId: string | null;
+    customerName: string | null;
+    handoffReason?: string | null;
+  },
   msg: PancakeInboundMessage,
   pageAccessToken: string
 ) {
@@ -386,7 +1090,7 @@ async function handleImageMessage(
   const image = await downloadImage(attachment.url);
   if (!image) return;
 
-  await prisma.message.create({
+  const customerMessage = await prisma.message.create({
     data: {
       conversationId: conversation.id,
       externalId: msg.id,
@@ -397,30 +1101,47 @@ async function handleImageMessage(
     },
   });
 
+  const conversationState = await prisma.conversation.findUnique({
+    where: { id: conversation.id },
+    select: { metadata: true },
+  });
+  const conversationMetadata = (conversationState?.metadata as Record<string, any> | null) || {};
   await prisma.conversation.update({
     where: { id: conversation.id },
-    data: { lastMessage: '[Hình ảnh]' },
+    data: {
+      lastMessage: '[Hình ảnh]',
+      metadata: {
+        ...conversationMetadata,
+        pancakePageCustomerId: msg.from?.page_customer_id || conversationMetadata.pancakePageCustomerId || null,
+        pancakeBotTurnStartedAt: conversationMetadata.pancakeBotTurnStartedAt || customerMessage.createdAt.toISOString(),
+      },
+    },
   });
 
   if (conversation.status !== 'BOT') {
-    console.log(`[Pancake] Conversation ${conversation.id} is ${conversation.status}; skipping AI image reply.`);
+    console.log(
+      `[Pancake] Conversation ${conversation.externalId || conversation.id} is ${conversation.status}` +
+        ` (handoff=${conversation.handoffReason || 'none'}); saved customer image, skipped AI reply.`
+    );
     return;
   }
 
   const history = await buildHistory(conversation.id);
+  const productContext = env.PANCAKE_POS_API_KEY && env.PANCAKE_POS_SHOP_ID ? [] : await getProductContext(page);
   const payload = {
     conversationId: conversation.id,
     customer: {
       id: conversation.fakeUserId || msg.from?.id || 'anonymous',
       name: conversation.customerName || msg.from?.name || 'Khách hàng',
     },
-    channel: CHANNEL,
+    channel: page.channelName,
     message: {
       id: msg.id,
       text: caption,
       type: 'text' as const,
       timestamp: msg.inserted_at,
     },
+    productContext,
     conversationHistory: history,
     businessRules: {
       allowCreateOrder: false,
@@ -431,7 +1152,32 @@ async function handleImageMessage(
     },
   };
 
-  const result = await aiGateway.chatImage(payload, image);
+  const start = Date.now();
+  const asyncAck = noopAsyncAck();
+  let result: Awaited<ReturnType<typeof aiGateway.chatImage>>;
+  try {
+    if (caption) {
+      const captionResult = await aiGateway.chat(payload);
+      const intent = String(captionResult.debug?.intent || captionResult.debug?.classifiedIntent || '');
+      if (shouldRejectNonSalesIntent(intent, caption)) {
+        result = {
+          reply: 'Dạ em chỉ hỗ trợ tư vấn và mua các sản phẩm đang có trong kho shop ạ.',
+          confidence: 1,
+          handoff: false,
+          handoffReason: null,
+          tags: [],
+          retrievedProducts: [],
+          debug: { ...captionResult.debug, source: 'sales-scope-guard' },
+        };
+      } else {
+        result = await aiGateway.chatImage(payload, image);
+      }
+    } else {
+      result = await aiGateway.chatImage(payload, image);
+    }
+  } finally {
+    asyncAck.cancel();
+  }
 
   await prisma.aiLog.create({
     data: {
@@ -442,9 +1188,9 @@ async function handleImageMessage(
       handoff: result.handoff,
       handoffReason: result.handoffReason,
       retrievedProducts: result.retrievedProducts as any,
-      rawRequest: payload as any,
+      rawRequest: { ...payload, asyncAckSent: asyncAck.wasSent() } as any,
       rawResponse: result as any,
-      latencyMs: 0,
+      latencyMs: Date.now() - start,
       errorCode: result.handoffReason === 'AI_SERVER_ERROR' ? 'AI_SERVER_ERROR' : null,
     },
   });
@@ -462,8 +1208,8 @@ async function handleImageMessage(
 
   if (REPLY_ENABLED) {
     try {
-      await replyInbox(PAGE_ID, conversation.externalId || '', result.reply, pageAccessToken);
-      console.log(`[Pancake] Replied to image from ${conversation.externalId}`);
+      await replyInbox(page.pageId, conversation.externalId || '', result.reply, pageAccessToken);
+      console.log(`[Pancake] Replied to image from ${conversation.externalId} on page ${page.pageId}`);
     } catch (err: any) {
       console.error(`[Pancake] Failed to send image reply to ${conversation.externalId}:`, err.message);
     }
@@ -484,43 +1230,102 @@ async function handleImageMessage(
   }
 }
 
-async function processConversation(pancakeConv: PancakeConversation) {
-  if (!PAGE_ID) return;
-  const token = await getPageAccessToken();
+async function processConversation(page: PancakePageConfig, pancakeConv: PancakeConversation, bootstrapOnly = false) {
+  const token = await getPageAccessToken(page);
   if (!token) return;
 
-  const conversation = await upsertPancakeConversation(pancakeConv);
+  const conversation = await upsertPancakeConversation(page, pancakeConv);
   if (!conversation.externalId) return;
 
   let messages: PancakeInboundMessage[] = [];
   try {
-    messages = await fetchMessages(PAGE_ID, conversation.externalId, token);
+    messages = await fetchMessages(page.pageId, conversation.externalId, token);
   } catch (err: any) {
-    console.error(`[Pancake] Failed to fetch messages for ${conversation.externalId}:`, err.message);
+    console.error(`[Pancake] Failed to fetch messages for ${conversation.externalId} on page ${page.pageId}:`, err.message);
     return;
   }
 
   const meta = (conversation.metadata as Record<string, any>) || {};
-  const lastProcessed = meta.lastProcessedInsertedAt || meta.trackingStartedAt || new Date(0).toISOString();
+  let lastProcessed = meta.lastProcessedInsertedAt || new Date(0).toISOString();
+  let sorted: PancakeInboundMessage[];
 
-  // Messages are returned newest-first; process oldest-first so history stays coherent.
-  // Only process messages inserted after our last cursor to avoid replying to stale history.
-  const sorted = [...messages]
-    .filter((msg) => (msg.inserted_at || '') > lastProcessed)
-    .reverse();
+  if (bootstrapOnly) {
+    const allSorted = [...messages].sort((a, b) => compareInsertedAt(a.inserted_at, b.inserted_at));
+    sorted = allSorted.filter((msg) => {
+      const msgMs = insertedAtMs(msg.inserted_at);
+      return msgMs != null && msgMs > SERVICE_STARTED_AT_MS;
+    });
+
+    if (sorted.length === 0) {
+      const newest = newestInsertedAt(messages);
+      if (newest) {
+        await prisma.conversation.update({
+          where: { id: conversation.id },
+          data: {
+            metadata: {
+              ...meta,
+              pancakePageId: page.pageId,
+              trackingStartedAt: meta.trackingStartedAt || new Date().toISOString(),
+              lastProcessedInsertedAt: newest,
+            },
+          },
+        });
+      }
+      return;
+    }
+
+    lastProcessed =
+      newestInsertedAtAtOrBefore(allSorted, SERVICE_STARTED_AT_MS) ||
+      meta.lastProcessedInsertedAt ||
+      new Date(SERVICE_STARTED_AT_MS).toISOString();
+
+    console.log(
+      `[Pancake] Initial poll found ${sorted.length} new item(s) since startup in ${conversation.externalId}; processing.`
+    );
+  } else {
+    if (!meta.lastProcessedInsertedAt) {
+      await prisma.conversation.update({
+        where: { id: conversation.id },
+        data: {
+          metadata: {
+            ...meta,
+            pancakePageId: page.pageId,
+            trackingStartedAt: new Date().toISOString(),
+            lastProcessedInsertedAt: new Date(0).toISOString(),
+          },
+        },
+      });
+    }
+
+    // Only process messages inserted after our last cursor to avoid replying to stale history.
+    sorted = [...messages]
+      .filter((msg) => isInsertedAfter(msg.inserted_at, lastProcessed))
+      .sort((a, b) => compareInsertedAt(a.inserted_at, b.inserted_at));
+  }
+
+  if (sorted.length > 0) {
+    console.log(
+      `[Pancake] ${conversation.externalId}: ${sorted.length} new item(s) after cursor; status=${conversation.status}.`
+    );
+  }
 
   let newestProcessed = lastProcessed;
   for (const msg of sorted) {
-    if (!isCustomerMessage(msg)) continue;
-
     const hasImage = (msg.attachments || []).some(isImageAttachment);
     try {
-      if (hasImage) {
-        await handleImageMessage(conversation, msg, token);
-      } else {
-        await handleTextMessage(conversation, msg, token);
+      if (!isCustomerMessage(page, msg)) {
+        if (isInsertedAfter(msg.inserted_at, newestProcessed)) {
+          newestProcessed = msg.inserted_at;
+        }
+        continue;
       }
-      if ((msg.inserted_at || '') > newestProcessed) {
+
+      if (hasImage) {
+        await handleImageMessage(page, conversation, msg, token);
+      } else {
+        await handleTextMessage(page, conversation, msg, token);
+      }
+      if (isInsertedAfter(msg.inserted_at, newestProcessed)) {
         newestProcessed = msg.inserted_at;
       }
     } catch (err: any) {
@@ -529,11 +1334,16 @@ async function processConversation(pancakeConv: PancakeConversation) {
   }
 
   if (newestProcessed !== lastProcessed) {
+    const latestConversation = await prisma.conversation.findUnique({
+      where: { id: conversation.id },
+      select: { metadata: true },
+    });
     await prisma.conversation.update({
       where: { id: conversation.id },
       data: {
         metadata: {
           ...meta,
+          ...((latestConversation?.metadata as Record<string, any> | null) || {}),
           lastProcessedInsertedAt: newestProcessed,
         },
       },
@@ -542,26 +1352,44 @@ async function processConversation(pancakeConv: PancakeConversation) {
 }
 
 async function pollOnce() {
-  if (!PAGE_ID) {
-    console.warn('[Pancake] PANCAKE_PAGE_ID is not set; skipping poll.');
-    return;
-  }
-
-  const token = await getPageAccessToken();
-  if (!token) {
-    console.warn('[Pancake] Could not obtain page access token; skipping poll.');
-    return;
-  }
-
-  try {
-    const conversations = await listConversations(PAGE_ID, token, { unread_first: true });
-    // Limit per poll to avoid bursts; process the most recent ones.
-    const toProcess = conversations.slice(0, 20);
-    for (const pancakeConv of toProcess) {
-      await processConversation(pancakeConv);
+  const pages = await getPageConfigs();
+  if (pages.length === 0) {
+    if (!warnedMissingPageConfig) {
+      console.warn('[Pancake] No pages configured; add a page in Fakebook > Pancake Pages or set PANCAKE_PAGES_JSON/PANCAKE_PAGE_ID.');
+      warnedMissingPageConfig = true;
     }
-  } catch (err: any) {
-    console.error('[Pancake] Poll error:', err.message);
+    return;
+  }
+  warnedMissingPageConfig = false;
+
+  for (const page of pages) {
+    const token = await getPageAccessToken(page);
+    if (!token) {
+      console.warn(`[Pancake] Could not obtain page access token for page ${page.pageId}; skipping page.`);
+      continue;
+    }
+
+    try {
+      const conversations = await listConversations(page.pageId, token, { unread_first: true, order_by: 'updated_at' });
+      const initialPollCompleted = initialPollCompletedByPage.get(page.pageId) || false;
+      const bootstrapOnly = !initialPollCompleted && !PROCESS_BACKLOG;
+      if (!initialPollCompleted) {
+        console.log(`[Pancake] Initial poll saw ${conversations.length} conversations ordered by updated_at on page ${page.pageId}.`);
+      }
+      // Limit per page per poll to avoid bursts; process the most recent ones.
+      const toProcess = conversations.slice(0, 50);
+      for (const pancakeConv of toProcess) {
+        await processConversation(page, pancakeConv, bootstrapOnly);
+      }
+      if (!initialPollCompleted) {
+        initialPollCompletedByPage.set(page.pageId, true);
+        if (bootstrapOnly) {
+          console.log(`[Pancake] Initial poll completed for page ${page.pageId}; existing messages were marked as seen.`);
+        }
+      }
+    } catch (err: any) {
+      console.error(`[Pancake] Poll error for page ${page.pageId}:`, err.message);
+    }
   }
 }
 
@@ -580,13 +1408,12 @@ export function startPancakePolling() {
     console.log('[Pancake] Polling is disabled. Set PANCAKE_POLLING_ENABLED=true to enable.');
     return;
   }
-  if (!PAGE_ID) {
-    console.warn('[Pancake] PANCAKE_PAGE_ID missing; polling will not start.');
-    return;
-  }
   if (timer) return;
 
-  console.log(`[Pancake] Starting polling every ${POLL_INTERVAL_MS}ms for page ${PAGE_ID}`);
+  console.log(
+    `[Pancake] Starting polling every ${POLL_INTERVAL_MS}ms` +
+      ` (reply=${REPLY_ENABLED}, backlog=${PROCESS_BACKLOG}, asyncAck=${ASYNC_ACK_ENABLED ? `${ASYNC_ACK_DELAY_MS}ms` : 'false'})`
+  );
   runPoll();
   timer = setInterval(runPoll, POLL_INTERVAL_MS);
 }

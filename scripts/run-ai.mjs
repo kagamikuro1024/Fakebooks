@@ -7,7 +7,8 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
-const BACKEND = join(ROOT, 'backend');
+const BACKEND_DIR = process.env.AI_BACKEND_DIR || 'backend-new';
+const BACKEND = join(ROOT, BACKEND_DIR);
 const isWin = process.platform === 'win32';
 
 const venvPython = isWin
@@ -16,13 +17,13 @@ const venvPython = isWin
 const python = existsSync(venvPython) ? venvPython : (isWin ? 'python' : 'python3');
 
 if (!existsSync(venvPython)) {
-  console.warn('⚠️  Chưa thấy backend/.venv — nên chạy `pnpm setup` trước. Tạm dùng python hệ thống.');
+  console.warn(`⚠️  Chưa thấy ${BACKEND_DIR}/.venv — nên chạy \`pnpm setup\` trước. Tạm dùng python hệ thống.`);
 }
 
 const reindex = process.argv.includes('--reindex');
 const args = reindex
   ? ['reindex_images.py', ...process.argv.slice(2).filter((a) => a !== '--reindex')]
-  : ['-m', 'uvicorn', 'ai_server:app', '--host', '0.0.0.0', '--port', process.env.AI_PORT || '8000'];
+  : ['-m', 'uvicorn', BACKEND_DIR === 'backend-new' ? 'app.main:app' : 'ai_server:app', '--host', '0.0.0.0', '--port', process.env.AI_PORT || '8000'];
 
 const child = spawn(python, args, { cwd: BACKEND, stdio: 'inherit', env: process.env });
 child.on('exit', (code) => process.exit(code ?? 0));

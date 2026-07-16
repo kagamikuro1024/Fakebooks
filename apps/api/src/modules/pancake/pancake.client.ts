@@ -38,6 +38,7 @@ export interface PancakeConversation {
   from: {
     id: string;
     name: string;
+    page_customer_id?: string;
   };
   snippet?: string;
   updated_at?: string;
@@ -67,11 +68,16 @@ export async function generatePageAccessToken(pageId: string, accessToken: strin
   return response.data.page_access_token;
 }
 
-export async function listConversations(pageId: string, pageAccessToken: string, options?: { unread_first?: boolean; type?: string }): Promise<PancakeConversation[]> {
+export async function listConversations(
+  pageId: string,
+  pageAccessToken: string,
+  options?: { unread_first?: boolean; type?: string; order_by?: 'inserted_at' | 'updated_at' }
+): Promise<PancakeConversation[]> {
   const params = new URLSearchParams();
   params.append('page_access_token', pageAccessToken);
   if (options?.unread_first !== undefined) params.append('unread_first', String(options.unread_first));
   if (options?.type) params.append('type', options.type);
+  if (options?.order_by) params.append('order_by', options.order_by);
   const url = `${PUBLIC_BASE_V2}/pages/${pageId}/conversations?${params.toString()}`;
   const response = await axios.get(url, { timeout: 20000 });
   return response.data?.conversations ?? response.data?.data ?? response.data ?? [];
@@ -103,6 +109,20 @@ export async function updateConversationTag(
     { action, tag_id: String(tagId) },
     { headers: { 'Content-Type': 'application/json' }, timeout: 20000 }
   );
+  return response.data;
+}
+
+export async function addCustomerNote(
+  pageId: string,
+  pageCustomerId: string,
+  pageAccessToken: string,
+  message: string
+): Promise<any> {
+  const url = `${PUBLIC_BASE}/pages/${pageId}/page_customers/${pageCustomerId}/notes?page_access_token=${encodeURIComponent(pageAccessToken)}`;
+  const response = await axios.post(url, { message }, {
+    headers: { 'Content-Type': 'application/json' },
+    timeout: 20000,
+  });
   return response.data;
 }
 

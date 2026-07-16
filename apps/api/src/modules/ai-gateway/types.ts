@@ -28,6 +28,7 @@ export interface ChatRequestPayload {
     type: 'text';
     timestamp: string;
   };
+  productContext?: ProductDTO[];
   conversationHistory: ChatRequestHistoryItem[];
   businessRules: {
     allowCreateOrder: boolean;
@@ -50,19 +51,6 @@ export interface ChatResponseData {
   debug?: Record<string, any>;
 }
 
-export interface SyncKbPayload {
-  source: 'product_crm';
-  syncMode: 'full';
-  products: ProductDTO[];
-}
-
-export interface SyncKbResponseData {
-  received: number;
-  indexed: number;
-  failed: number;
-  indexName?: string;
-  embeddingModel?: string;
-}
 
 export interface ChatImageInput {
   buffer: Buffer;
@@ -73,5 +61,4 @@ export interface ChatImageInput {
 export interface IAiGateway {
   chat(payload: ChatRequestPayload): Promise<ChatResponseData>;
   chatImage(payload: ChatRequestPayload, image: ChatImageInput): Promise<ChatResponseData>;
-  syncKb(products: ProductDTO[]): Promise<SyncKbResponseData>;
 }

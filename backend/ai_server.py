@@ -5,6 +5,7 @@ import json
 import os
 import re
 import tempfile
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
@@ -95,6 +96,18 @@ SMALL_TALK_PATTERNS = (
 # human-request tokens. normalize_text strips diacritics so we match both forms.
 _HUMAN_REQUEST_RE = re.compile(
     r"(nhan\s*vien|tu\s*vien|tu\s*van|gap|goi|hotline|staff|human|admin|truc\s*tiep)",
+    re.IGNORECASE,
+)
+_PRODUCT_CHANGE_RE = re.compile(
+    r"\b(?:(?:mua|lay|chon|xem|tim|kiem|doi)(?:\s+(?:sang|qua|lai))?\s+"
+    r"(?:cai|mau|mon|san\s+pham|loai|hang)\s+khac|"
+    r"(?:cai|mau|mon|san\s+pham|loai|hang)\s+khac|"
+    r"khong\s+(?:lay|chot|mua|thich|ung))\b",
+    re.IGNORECASE,
+)
+_BARE_ORDER_REJECTION_RE = re.compile(
+    r"^(?:khong|ko|k|hong|thoi|bo qua|khong dau|khong can|khong nua|huy|huy don)"
+    r"(?:\s+(?:a|nha|nhe|shop|em|anh|chi))*$",
     re.IGNORECASE,
 )
 # NOTE: Các list cụm-từ-cứng để dò ý định đã được GỠ theo yêu cầu chủ nhà.
@@ -220,6 +233,7 @@ def _load_llm_skill(filename: str) -> str:
 
 INTENT_ROUTING_SKILL = _load_llm_skill("intent_routing.md")
 ORDER_FULFILLMENT_SKILL = _load_llm_skill("order_fulfillment.md")
+SEMANTIC_EXTRACTION_SKILL = _load_llm_skill("semantic_extraction.md")
 
 
 async def require_auth(authorization: str | None = Header(default=None)) -> None:
@@ -317,6 +331,68 @@ def _json_object_from_text(text: str) -> dict:
     if not isinstance(parsed, dict):
         raise ValueError("classifier response is not a JSON object")
     return parsed
+
+
+def _semantic_object_from_text(text: str) -> dict:
+    match = re.search(r"<semantic\b[^>]*>.*?</semantic>", text, flags=re.DOTALL | re.IGNORECASE)
+    if not match:
+        raise ValueError("semantic XML root not found")
+    root = ET.fromstring(match.group(0))
+    if root.tag.lower() != "semantic":
+        raise ValueError("semantic XML root is invalid")
+    fields = {
+        "isOrderTurn": "isOrderTurn",
+        "selectedProductIndex": "selectedProductIndex",
+        "selectedProductName": "selectedProductName",
+        "productCode": "productCode",
+        "quantity": "quantity",
+        "phone": "phone",
+        "address": "address",
+        "confirmation": "confirmation",
+        "wantsChange": "wantsChange",
+        "needsHuman": "needsHuman",
+        "confidence": "confidence",
+        "reason": "reason",
+    }
+    boolean_fields = {"isOrderTurn", "wantsChange", "needsHuman"}
+    integer_fields = {"selectedProductIndex", "quantity"}
+    result: dict[str, Any] = {}
+    for child in root:
+        if child.tag not in fields:
+            continue
+        value = (child.text or "").strip()
+        key = fields[child.tag]
+        if key in boolean_fields:
+            result[key] = value.lower() == "true"
+        elif key in integer_fields:
+            result[key] = int(value) if value.isdigit() else None
+        elif key == "confidence":
+            result[key] = float(value) if value else 0.0
+        else:
+            result[key] = value
+    return result
+
+
+def _structured_order_object_from_text(text: str) -> dict:
+    if re.search(r"<semantic\b", text, flags=re.IGNORECASE):
+        return _semantic_object_from_text(text)
+    return _json_object_from_text(text)
+
+
+def _enrich_order_slots(slots: dict, request: ChatRequest) -> dict:
+    text = request.message.text
+    if slots.get("quantity") is None:
+        match = re.search(r"\b(một|mot|hai|ba|bốn|bon|năm|nam|sáu|sau|bảy|bay|tám|tam|chín|chin|mười|muoi|\d{1,2})\s*(?:cái|chiếc|sp|sản phẩm)\b", text, re.IGNORECASE)
+        if match:
+            words = {"một": 1, "mot": 1, "hai": 2, "ba": 3, "bốn": 4, "bon": 4, "năm": 5, "nam": 5, "sáu": 6, "sau": 6, "bảy": 7, "bay": 7, "tám": 8, "tam": 8, "chín": 9, "chin": 9, "mười": 10, "muoi": 10}
+            slots["quantity"] = words.get(match.group(1).lower(), int(match.group(1)) if match.group(1).isdigit() else None)
+    if slots.get("phone") is None:
+        slots["phone"] = _extract_phone(text)
+    if slots.get("address") is None:
+        match = re.search(r"\b(?:về|tới|đến|ship\s+về|giao\s+về)\s+(.+?)(?:\s+(?:nhé|nha|ạ|a))?$", text, re.IGNORECASE)
+        if match:
+            slots["address"] = match.group(1).strip()
+    return slots
 
 
 def _history_for_intent(request: ChatRequest) -> list[dict[str, str]]:
@@ -445,7 +521,7 @@ def _interpret_order_turn_with_llm(request: ChatRequest, hits: list[SearchHit]) 
 
     system_prompt = (
         "You extract structured order-progress information for a Vietnamese sales checkout flow. "
-        "Return only compact JSON. Do not write a customer reply. "
+        "Return exactly one <semantic> XML document and no prose outside it. Do not write a customer reply. "
         "The API, not you, will validate address and persist the order. "
         "Infer from the current customer message plus recent history. Customers may choose a product by ordinal "
         "('1', '1 nhé', 'mẫu 2', 'cái đầu'), by product code, or by copying a product name. "
@@ -470,7 +546,10 @@ def _interpret_order_turn_with_llm(request: ChatRequest, hits: list[SearchHit]) 
         "set confirmation=reject or wantsChange=true when the customer says it is wrong, wants to change/cancel, or provides corrections.\n\n"
         "<order_fulfillment_skill>\n"
         f"{ORDER_FULFILLMENT_SKILL}\n"
-        "</order_fulfillment_skill>"
+        "</order_fulfillment_skill>\n"
+        "<semantic_extraction_skill>\n"
+        f"{SEMANTIC_EXTRACTION_SKILL}\n"
+        "</semantic_extraction_skill>"
     )
     user_payload = {
         "currentMessage": request.message.text.strip(),
@@ -507,7 +586,7 @@ def _interpret_order_turn_with_llm(request: ChatRequest, hits: list[SearchHit]) 
         )
         response.raise_for_status()
         content = response.json()["choices"][0]["message"]["content"].strip()
-        return _clean_order_slots(_json_object_from_text(content))
+        return _enrich_order_slots(_clean_order_slots(_structured_order_object_from_text(content)), request)
     except Exception as exc:
         return _empty_order_slots(
             f"Order slot extraction failed: {type(exc).__name__}: {exc}",
@@ -663,6 +742,8 @@ def _intent_debug(classification: IntentClassification) -> dict[str, Any]:
         debug["intentError"] = classification.error
     if classification.sort_by:
         debug["intentSortBy"] = classification.sort_by
+    if classification.search_query:
+        debug["intentSearchQuery"] = classification.search_query
     return debug
 
 
@@ -675,6 +756,14 @@ def _meaningful_hits(query: str, hits: list[SearchHit]) -> list[SearchHit]:
 def _is_small_talk(text: str) -> bool:
     normalized = normalize_text(text)
     return bool(normalized) and any(re.fullmatch(pattern, normalized) for pattern in SMALL_TALK_PATTERNS)
+
+
+def _is_product_change_request(text: str) -> bool:
+    return bool(_PRODUCT_CHANGE_RE.search(normalize_text(text)))
+
+
+def _is_bare_order_rejection(text: str) -> bool:
+    return bool(_BARE_ORDER_REJECTION_RE.fullmatch(normalize_text(text)))
 
 
 def _is_ordinal_selection(text: str) -> bool:
@@ -805,6 +894,27 @@ def _order_intent_data(
         "handoffReason": None,
         "tags": ["Cần chốt đơn"],
         "retrievedProducts": [hit.product.to_retrieved_product() for hit in hits[:3]],
+        "debug": debug,
+    }
+
+
+def _product_change_data(request: ChatRequest, started: float, reason: str, model: str = LOCAL_MODEL_NAME) -> dict:
+    debug = {
+        "intent": "PRODUCT_CHANGE",
+        "classifiedIntent": "GENERAL_CHAT",
+        "intentConfidence": 0.9,
+        "intentReason": reason,
+        "retrievalQuery": request.message.text.strip(),
+        "model": model,
+        "latencyMs": int((perf_counter() - started) * 1000),
+    }
+    return {
+        "reply": "Dạ được ạ. Mình muốn xem sang món nào, hay cho em xin tầm giá để em gợi ý lại cho đúng nhu cầu nhé?",
+        "confidence": 0.9,
+        "handoff": False,
+        "handoffReason": None,
+        "tags": [],
+        "retrievedProducts": [],
         "debug": debug,
     }
 

@@ -48,6 +48,10 @@ interface OrderItem {
   unitPrice: number | null;
   lineTotal: number | null;
   status: string | null;
+  posVariationId?: string;
+  posProductId?: string;
+  posWarehouseId?: string;
+  posVariationInfo?: Record<string, unknown>;
 }
 
 interface OrderDraftRecord {
@@ -101,6 +105,9 @@ interface AiOrderSlots {
   quantity?: number | null;
   phone?: string | null;
   address?: string | null;
+  province?: string | null;
+  district?: string | null;
+  commune?: string | null;
   confirmation?: 'confirm' | 'reject' | null;
   wantsChange?: boolean | null;
   needsHuman?: boolean | null;
@@ -242,6 +249,34 @@ function normalize(text: string): string {
     .trim();
 }
 
+const PRODUCT_CHANGE_RE = /\b(?:(?:mua|lay|chon|xem|tim|kiem|doi)(?:\s+(?:sang|qua|lai))?\s+(?:cai|mau|mon|san pham|loai|hang)\s+khac|(?:cai|mau|mon|san pham|loai|hang)\s+khac|khong\s+(?:lay|chot|mua|thich|ung))\b/;
+const BARE_ORDER_REJECTION_RE = /^(?:khong|ko|k|hong|thoi|bo qua|khong dau|khong can|khong nua|huy|huy don)(?:\s+(?:a|nha|nhe|shop|em|anh|chi))*$/;
+
+function isProductChangeRequest(text: string): boolean {
+  return PRODUCT_CHANGE_RE.test(normalize(text));
+}
+
+function isBareOrderRejection(text: string): boolean {
+  return BARE_ORDER_REJECTION_RE.test(normalize(text));
+}
+
+function buildProductChangeResult(
+  draft: { id: string; status: string },
+  reason: string
+): OrderWorkflowResult {
+  return {
+    reply:
+      'Dạ được ạ. Mình muốn xem sang món nào, hay cho em xin tầm giá để em gợi ý lại cho đúng nhu cầu nhé?',
+    confidence: 0.9,
+    handoff: false,
+    handoffReason: null,
+    tags: [],
+    products: [],
+    draft,
+    debug: { orderWorkflow: 'product_selection_declined', orderDraftId: draft.id, reason },
+  };
+}
+
 function productPrice(product: ProductDTO): number | null {
   const value = product.finalPrice ?? product.price;
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -257,6 +292,10 @@ function productToOrderItem(product: ProductDTO, quantity: number): OrderItem {
     unitPrice,
     lineTotal: unitPrice == null ? null : unitPrice * quantity,
     status: product.status,
+    posVariationId: String((product as any).posVariationId || '').trim() || undefined,
+    posProductId: String((product as any).posProductId || '').trim() || undefined,
+    posWarehouseId: String((product as any).posWarehouseId || '').trim() || undefined,
+    posVariationInfo: (product as any).posVariationInfo || undefined,
   };
 }
 
@@ -301,6 +340,37 @@ function normalizeSlotString(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
   return trimmed || null;
+}
+
+export function extractVietnameseLocation(address: string | null): { province: string | null; district: string | null } {
+  if (!address) return { province: null, district: null };
+  const district = address.match(/(?:^|[,\s])((?:quận|quan|q\.?)\s*[^,]+?)(?=\s+(?:tỉnh|tinh|thành phố|thanh pho|tp\.?)\s*|,|$)/iu)?.[1]?.trim() || null;
+  const province = address.match(/(?:^|[,\s])((?:tỉnh|tinh|thành phố|thanh pho|tp\.?)\s*[^,]+)\s*$/iu)?.[1]?.trim() || null;
+  return { province, district };
+}
+
+export function mergeExplicitWardCorrection(address: string | null, text: string): { address: string; commune: string } | null {
+  const match = text.match(/^\s*(?:phường|phuong|p\.?)\s+(.+?)\s*$/iu);
+  const commune = match?.[1]?.trim();
+  if (!address || !commune || /\b(?:quận|quan|q\.?|huyện|huyen|tỉnh|tinh|thành phố|thanh pho|tp\.?)\b/iu.test(commune)) return null;
+
+  const ward = /(?:\s|,)(?:phường|phuong|p\.?)\s+.*?(?=\s+(?:quận|quan|q\.?|huyện|huyen|thị xã|thi xa|thành phố|thanh pho|tp\.?)\s*|$)/iu;
+  if (!ward.test(address)) return null;
+  return {
+    address: address.replace(ward, ` phường ${commune}`).trim(),
+    commune: `Phường ${commune}`,
+  };
+}
+
+function withAddressParts(validation: AddressValidationResult, slots: AiOrderSlots | null): AddressValidationResult {
+  return {
+    ...validation,
+    addressParts: {
+      province: normalizeSlotString(slots?.province),
+      district: normalizeSlotString(slots?.district),
+      commune: normalizeSlotString(slots?.commune),
+    },
+  };
 }
 
 function normalizeSlotPhone(value: unknown): string | null {
@@ -397,7 +467,7 @@ function productsFromItems(items: OrderItem[]): ProductDTO[] {
     name: item.name,
     imageUrl: null,
     imageSource: 'NONE',
-    quantity: 0,
+    quantity: item.quantity,
     status: item.status,
     description: null,
     price: item.unitPrice,
@@ -409,6 +479,10 @@ function productsFromItems(items: OrderItem[]): ProductDTO[] {
     color: null,
     source: null,
     productUrl: null,
+    posVariationId: item.posVariationId,
+    posProductId: item.posProductId,
+    posWarehouseId: item.posWarehouseId,
+    posVariationInfo: item.posVariationInfo,
   }));
 }
 
@@ -499,9 +573,15 @@ export async function maybeHandleOrderWorkflow(input: OrderWorkflowInput): Promi
 }
 
 async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWorkflowResult | null> {
-  const slots = getAiOrderSlots(input);
+  let slots = getAiOrderSlots(input);
+  const productChangeRequested = isProductChangeRequest(input.text);
+  const bareOrderRejected = isBareOrderRejection(input.text);
+  const declinesCurrentSelection = productChangeRequested || bareOrderRejected;
   const storageReady = await orderDraftStorageReady();
   if (!storageReady) {
+    if (input.allowStart && (productChangeRequested || (bareOrderRejected && isAiOrderIntent(input.aiResult)))) {
+      return buildProductChangeResult({ id: 'unavailable', status: 'NOT_STARTED' }, 'storage_unavailable_product_change');
+    }
     if (input.allowStart && isAiOrderIntent(input.aiResult)) {
       return buildOrderWorkflowUnavailableResult(input, 'missing_order_drafts_table');
     }
@@ -510,11 +590,53 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
 
   const activeDraft = await findActiveDraft(input.conversation.id);
 
+  if (!activeDraft && input.allowStart && (productChangeRequested || (bareOrderRejected && isAiOrderIntent(input.aiResult)))) {
+    return buildProductChangeResult({ id: 'none', status: 'NOT_STARTED' }, 'product_change_without_active_draft');
+  }
+
   const shouldStart = Boolean(activeDraft) || Boolean(input.allowStart && isAiOrderIntent(input.aiResult));
   if (!shouldStart) return null;
 
   if (activeDraft?.status === 'AWAITING_FINAL_CONFIRMATION') {
     const items = itemsFromJson(activeDraft.items);
+    if (isProductChangeRequest(input.text)) {
+      const updated = await saveDraft(activeDraft, { status: 'CANCELLED' });
+      return buildProductChangeResult({ id: updated.id, status: updated.status }, 'product_change_at_final_confirmation');
+    }
+
+    const wardCorrection = mergeExplicitWardCorrection(activeDraft.rawAddress, input.text);
+    if (wardCorrection) {
+      const previousParts = (activeDraft.addressValidation as AddressValidationResult | null)?.addressParts;
+      const location = extractVietnameseLocation([activeDraft.rawAddress, activeDraft.normalizedAddress].filter(Boolean).join(', '));
+      slots = {
+        ...(slots || {}),
+        isOrderTurn: true,
+        address: wardCorrection.address,
+        province: slots?.province || previousParts?.province || location.province,
+        district: slots?.district || previousParts?.district || location.district,
+        commune: wardCorrection.commune,
+        wantsChange: true,
+        confidence: 1,
+      };
+    }
+
+    const correctedAddress = normalizeSlotString(slots?.address);
+    if (correctedAddress && correctedAddress !== activeDraft.rawAddress) {
+      await saveDraft(activeDraft, {
+        status: 'DRAFT',
+        rawAddress: null,
+        normalizedAddress: null,
+        addressValidation: null,
+      });
+      return handleOrderWorkflow({
+        ...input,
+        aiResult: {
+          ...input.aiResult,
+          debug: { ...input.aiResult?.debug, orderSlots: slots },
+        },
+      });
+    }
+
     if (slots?.confirmation === 'confirm') {
       const confirmedAddress = displayOrderAddress(activeDraft.rawAddress, activeDraft.normalizedAddress);
       const updated = await saveDraft(activeDraft, {
@@ -531,11 +653,17 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
         tags: ['Đã xác nhận đơn'],
         products: productsFromItems(items),
         draft: { id: updated.id, status: updated.status },
-        debug: { orderWorkflow: 'confirmed', orderDraftId: updated.id },
+        debug: {
+          orderWorkflow: 'confirmed',
+          orderDraftId: updated.id,
+          phone: activeDraft.phone,
+          address: confirmedAddress,
+          addressValidation: activeDraft.addressValidation,
+        },
       };
     }
 
-    if (slots?.confirmation === 'reject' || slots?.wantsChange) {
+    if (slots?.confirmation === 'reject' || slots?.wantsChange || isBareOrderRejection(input.text)) {
       const updated = await saveDraft(activeDraft, { status: 'DRAFT' });
       return {
         reply: 'Dạ mình gửi lại giúp em thông tin cần sửa nhé: sản phẩm, số điện thoại hoặc địa chỉ giao hàng ạ.',
@@ -554,10 +682,15 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
 
   const draft = activeDraft || await getOrCreateDraft(input);
   const existingItems = itemsFromJson(draft.items);
+  if (activeDraft && declinesCurrentSelection) {
+    const updated = await saveDraft(activeDraft, { status: 'CANCELLED' });
+    return buildProductChangeResult({ id: updated.id, status: updated.status }, 'active_draft_product_change');
+  }
+
   const aiProducts = input.aiResult?.retrievedProducts || [];
   const lastProducts = await getLastProductCandidates(input.conversation.id);
   const candidates = uniqueProducts([...lastProducts, ...aiProducts]);
-  if (activeDraft && !hasUsableAiOrderSlots(slots)) {
+  if (activeDraft && !hasUsableAiOrderSlots(slots) && !normalizeSlotString(slots?.address)) {
     return null;
   }
 
@@ -574,7 +707,7 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
   let validation = draft.addressValidation as AddressValidationResult | null;
 
   if (rawAddress && rawAddress !== draft.rawAddress && !isIncompleteAddress(rawAddress)) {
-    validation = await validateShippingAddress(rawAddress);
+    validation = withAddressParts(await validateShippingAddress(rawAddress), slots);
   } else if (rawAddress && isIncompleteAddress(rawAddress)) {
     validation = null;
   }
@@ -659,7 +792,7 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
   }
 
   if (!validation) {
-    validation = await validateShippingAddress(rawAddress);
+    validation = withAddressParts(await validateShippingAddress(rawAddress), slots);
   }
 
   if (validation.status === 'INVALID') {

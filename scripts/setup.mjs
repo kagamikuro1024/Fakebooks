@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Bootstrap 1 lần: JS deps, Postgres + Prisma migrate/seed, Python venv + deps, .env.
 import { spawnSync } from 'node:child_process';
-import { existsSync, copyFileSync } from 'node:fs';
+import { existsSync, copyFileSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
-const BACKEND = join(ROOT, 'backend');
+let BACKEND = join(ROOT, 'backend');
 const API = join(ROOT, 'apps', 'api');
 const WEB = join(ROOT, 'apps', 'web');
 const isWin = process.platform === 'win32';
@@ -27,6 +27,23 @@ function ensureRootEnv() {
   if (existsSync(example) && !existsSync(env)) {
     copyFileSync(example, env);
     console.log('📝 Tạo root .env từ .env.example — nhớ điền API key.');
+  }
+  if (existsSync(env)) {
+    const content = readFileSync(env, 'utf8');
+    for (const line of content.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const index = trimmed.indexOf('=');
+      if (index > 0) {
+        const key = trimmed.substring(0, index).trim();
+        let val = trimmed.substring(index + 1).trim();
+        if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+          val = val.substring(1, val.length - 1);
+        }
+        process.env[key] = val;
+      }
+    }
+    BACKEND = join(ROOT, process.env.AI_BACKEND_DIR || 'backend-new');
   }
 }
 
@@ -53,7 +70,7 @@ run(venvPy, ['-m', 'pip', 'install', '-r', 'requirements.txt'], BACKEND);
 
 console.log('\n=== 5/5 · Xong! ===');
 console.log('✅ Setup hoàn tất. Tiếp theo:');
-console.log('   1) Kiểm tra key trong backend/.env (OPENAI_API_KEY, GEMINI_API_KEY).');
+console.log(`   1) Kiểm tra key trong ${process.env.AI_BACKEND_DIR || 'backend-new'}/.env (OPENAI_API_KEY, GEMINI_API_KEY).`);
 console.log('   2) pnpm dev:all   → chạy cả 4 dịch vụ.');
 console.log('   3) Mở http://127.0.0.1:5173/products → Upload Excel → "Đồng bộ sang AI KB".');
 console.log('   4) pnpm ai:reindex   → build embeddings ảnh cho toàn bộ sản phẩm.');

@@ -1,0 +1,38 @@
+---
+id: order_policy
+description: Use when the customer wants to buy, place, confirm, cancel, or modify an order, or when they are in the active order/checkout workflow.
+scope: Order placement, shipping, checkout collection, and order changes.
+semantic_examples:
+  - tôi muốn chốt mua cái này
+  - đặt cho anh nồi cơm Toshiba nhé
+  - giao về số 12 đường Lê Lợi, quận 1, HCM nha
+  - số điện thoại nhận hàng là 0912345678
+  - xác nhận đơn hàng nha shop
+  - cho mình hủy đơn hàng vừa đặt nhé
+input_contract: "User wants to buy or confirm a purchase or provides order details."
+output_contract: "ChatResponseData with order details/status updated, prompting for missing slots or final confirmation."
+priority: 2
+---
+
+# Order Policy Skill
+
+This skill governs the collection and confirmation of order information.
+
+## Rules for Order Collection
+1. **Check `allowCreateOrder`**: If `businessRules.allowCreateOrder` is `false`, you MUST NOT promise or proceed to create an order. Instead, polite wording should inform them that you are noting the intent and hand off to a human agent.
+2. **Collect Required Slots**: If `allowCreateOrder` is `true`, collect the following details:
+   - Product name and quantity.
+   - Recipient name (use name from the chat profile if not specified).
+   - Recipient phone number.
+   - Delivery address.
+3. **Address Verification**:
+   - The address must contain at least: house number/street, district, and city/province.
+   - Do not require ward/commune (phường/xã), but accept it if provided.
+   - Copy address parts from the customer; never invent, rename, or silently normalize them. Marker words delimit components: in `38 nui thanh phuong 13 quan tan binh`, `Núi Thành` is the street, `phường 13` is the ward, and `quận Tân Bình` is the district.
+   - A short address fragment sent after an order summary is a correction to that component. Merge it into the previously collected address and make the latest customer value authoritative; for example, `phuong tan binh` replaces the prior ward with `phường Tân Bình`. Do not retain the contradicted value, ask for the full address again, or request a component already present (`38` is already the house number).
+   - Do not say that the system validated the address; refer to check as "shop đã kiểm tra". Never mention SerpApi, API, or validation systems.
+4. **Summary & Confirmation**:
+   - Before confirming the order, output a compact summary containing product name, qty, name, phone, address, and total price.
+   - Keep the summary short; avoid extra explanations.
+   - Ask the customer to reply with "xác nhận" or "đúng" to finalize.
+   - Do not set the order as fully confirmed until they explicitly agree.

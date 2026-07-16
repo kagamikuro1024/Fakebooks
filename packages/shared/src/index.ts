@@ -75,8 +75,4 @@ export interface ChatResponsePayload {
   };
 }
 
-export interface SyncKbResponse {
-  received: number;
-  indexed: number;
-  failed: number;
-}
+

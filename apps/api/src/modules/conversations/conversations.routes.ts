@@ -8,7 +8,7 @@ import { ChatResponseData } from '../ai-gateway/types';
 import { env } from '../../config/env';
 import { ok, fail } from '../../lib/response';
 import { getActiveOrderWorkflowState, maybeHandleOrderWorkflow, OrderWorkflowResult } from '../orders/order-workflow.service';
-import { tagPancakeConversationNeedAssistance } from '../pancake/pancake.service';
+import { submitConfirmedPosOrder, tagPancakeConversationNeedAssistance } from '../pancake/pancake.service';
 
 export const conversationsRouter = Router();
 export const chatRouter = Router();
@@ -244,7 +244,14 @@ conversationsRouter.post('/:id/resume-ai', async (req, res) => {
 
     const updated = await prisma.conversation.update({
       where: { id },
-      data: { status: 'BOT', handoffReason: null },
+      data: {
+        status: 'BOT',
+        handoffReason: null,
+        metadata: {
+          ...((conversation.metadata as Record<string, any> | null) || {}),
+          pancakeBotTurnStartedAt: new Date().toISOString(),
+        },
+      },
     });
 
     await prisma.message.create({
@@ -327,7 +334,25 @@ chatRouter.post('/send', async (req, res) => {
       allowStart: true,
       aiResult,
     });
-    const result = orderResult ? orderWorkflowToChatResponse(orderResult) : aiResult;
+    let result = orderResult ? orderWorkflowToChatResponse(orderResult) : aiResult;
+    if (orderResult?.debug?.orderWorkflow === 'confirmed') {
+      try {
+        result = await submitConfirmedPosOrder(
+          { pageId: String((conversation.metadata as any)?.pancakePageId || env.PANCAKE_PAGE_ID || '') },
+          conversation,
+          result,
+        ) as ChatResponseData;
+      } catch (error: any) {
+        result = {
+          ...result,
+          reply: 'Dạ đơn đã đủ thông tin nhưng hệ thống POS chưa nhận được đơn. Em chuyển nhân viên kiểm tra và lên đơn giúp mình ngay ạ.',
+          handoff: true,
+          handoffReason: 'POS_ORDER_ERROR' as any,
+          tags: [...result.tags, 'Lỗi tạo đơn POS'],
+          debug: { ...result.debug, posOrderError: error.message },
+        };
+      }
+    }
     const latencyMs = Date.now() - start;
 
     const persisted = await persistAssistantResult(
