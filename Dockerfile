@@ -67,9 +67,9 @@ EXPOSE 7860
 ENV NODE_ENV=production
 ENV PORT=4000
 ENV DATABASE_URL=postgresql://postgres:postgres@localhost:5432/fakebook_ai?schema=public
-ENV PUBLIC_BASE_URL=http://localhost:7860
+ENV PUBLIC_BASE_URL=https://some1oe-tamdaphucloctho.hf.space
+ENV WEB_ORIGIN=https://some1oe-tamdaphucloctho.hf.space
 ENV AI_MODE=live
-ENV AI_BASE_URL=http://localhost:8000
-ENV AI_API_KEY=mock_key
+ENV AI_BASE_URL=http://127.0.0.1:8000
 
 CMD ["/app/start.sh"]

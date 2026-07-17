@@ -4,8 +4,7 @@ import { Prisma } from '@prisma/client';
 import { importExcel } from './excel-importer';
 import { ok, fail } from '../../lib/response';
 import prisma from '../../lib/prisma';
-import { env } from '../../config/env';
-import { aiGateway } from '../ai-gateway';
+
 
 export const productsRouter = Router();
 
@@ -176,46 +175,6 @@ productsRouter.delete('/:id', async (req, res) => {
   } catch (error: any) {
     console.error('❌ Lỗi khi xoá sản phẩm:', error);
     return fail(res, 'DELETE_PRODUCT_FAILED', error.message || 'Có lỗi xảy ra.');
-  }
-});
-
-// POST /api/products/sync-to-ai
-productsRouter.post('/sync-to-ai', async (req, res) => {
-  try {
-    const products = await prisma.product.findMany();
-    
-    // Map products to send absolute imageUrls
-    const formattedProducts = products.map((p) => {
-      let absoluteImageUrl = p.imageUrl;
-      if (absoluteImageUrl && absoluteImageUrl.startsWith('/')) {
-        absoluteImageUrl = `${env.PUBLIC_BASE_URL}${absoluteImageUrl}`;
-      }
-      return {
-        id: p.id,
-        productCode: p.productCode,
-        name: p.name,
-        imageUrl: absoluteImageUrl,
-        imageSource: p.imageSource as any,
-        quantity: p.quantity,
-        status: p.status,
-        description: p.description,
-        price: p.price ? Number(p.price) : null,
-        discountPercent: p.discountPercent ? Number(p.discountPercent) : null,
-        finalPrice: p.finalPrice ? Number(p.finalPrice) : null,
-        brand: p.brand,
-        warranty: p.warranty,
-        dimensions: p.dimensions,
-        color: p.color,
-        source: p.source,
-        productUrl: p.productUrl,
-      };
-    });
-
-    const syncResult = await aiGateway.syncKb(formattedProducts);
-    return ok(res, syncResult);
-  } catch (error: any) {
-    console.error('❌ Lỗi khi đồng bộ sản phẩm sang AI KB:', error);
-    return fail(res, 'SYNC_TO_AI_FAILED', error.message || 'Có lỗi xảy ra.');
   }
 });
 

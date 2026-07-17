@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Upload, RefreshCw, ChevronLeft, ChevronRight, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { Upload, ChevronLeft, ChevronRight, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { ProductDTO, ApiResponseEnvelope } from '@fakebook/shared';
 import { api } from '../lib/api';
 import { FilterBar } from '../components/crm/FilterBar';
@@ -122,28 +122,6 @@ export const ProductsPage: React.FC = () => {
     },
   });
 
-  // Sync KB Mutation
-  const syncMutation = useMutation({
-    mutationFn: async () => {
-      const response = await api.post('/products/sync-to-ai');
-      return response.data as ApiResponseEnvelope<{
-        received: number;
-        indexed: number;
-        failed: number;
-      }>;
-    },
-    onSuccess: (res) => {
-      if (res.success && res.data) {
-        const { indexed } = res.data;
-        showToast(`Đồng bộ thành công ${indexed} sản phẩm sang AI Knowledge Base!`, 'success');
-      } else {
-        showToast(res.error?.message || 'Đồng bộ thất bại.', 'error');
-      }
-    },
-    onError: (err: any) => {
-      showToast(err.error?.message || 'Có lỗi xảy ra khi đồng bộ.', 'error');
-    },
-  });
 
   // Delete Product Mutation
   const deleteMutation = useMutation({
@@ -202,7 +180,7 @@ export const ProductsPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-fb-text">Product CRM</h1>
           <p className="text-fb-text-muted text-sm">
-            Quản lý danh sách sản phẩm và đồng bộ dữ liệu vào cơ sở kiến thức AI.
+            Quản lý danh sách sản phẩm nội bộ. Trợ lý bán hàng sử dụng tồn kho Pancake POS.
           </p>
         </div>
 
@@ -223,20 +201,6 @@ export const ProductsPage: React.FC = () => {
               className="hidden"
             />
           </label>
-
-          {/* Sync Button */}
-          <button
-            onClick={() => syncMutation.mutate()}
-            disabled={syncMutation.isPending || products.length === 0}
-            className="flex items-center gap-2 px-4 py-2 border border-fb-blue text-fb-blue bg-white rounded-md text-sm font-semibold hover:bg-[#E7F3FF] transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {syncMutation.isPending ? (
-              <RefreshCw size={16} className="animate-spin" />
-            ) : (
-              <RefreshCw size={16} />
-            )}
-            <span>Đồng bộ sang AI KB</span>
-          </button>
         </div>
       </div>
 

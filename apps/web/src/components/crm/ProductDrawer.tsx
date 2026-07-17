@@ -24,24 +24,6 @@ export const ProductDrawer: React.FC<ProductDrawerProps> = ({ product, onClose, 
     return `${base}${url}`;
   };
 
-  const generateAiDoc = () => {
-    return [
-      `Mã sản phẩm: ${product.productCode || 'Không có'}`,
-      `Tên sản phẩm: ${product.name || 'Không có'}`,
-      `Thương hiệu: ${product.brand || 'Không công bố'}`,
-      `Giá gốc: ${formatPrice(product.price)}`,
-      `Giảm giá: ${product.discountPercent ? `${product.discountPercent}%` : '0%'}`,
-      `Giá sau giảm: ${formatPrice(product.finalPrice)}`,
-      `Tình trạng: ${product.status || 'Hết hàng'}`,
-      `Số lượng: ${product.quantity ?? 0}`,
-      `Mô tả: ${product.description || 'Không có mô tả'}`,
-      `Bảo hành: ${product.warranty || 'Không có thông tin'}`,
-      `Kích thước: ${product.dimensions || 'Không công bố'}`,
-      `Màu sắc: ${product.color || 'Không công bố'}`,
-      `Nguồn: ${product.source || 'Không rõ'}`,
-      `URL: ${product.productUrl || 'Không có'}`
-    ].join('\n');
-  };
 
   return (
     <>
@@ -145,13 +127,6 @@ export const ProductDrawer: React.FC<ProductDrawerProps> = ({ product, onClose, 
               </p>
             </div>
           )}
-
-          <div className="space-y-1.5 pt-2">
-            <span className="text-sm font-bold text-fb-blue block">Nội dung sẽ đưa vào AI KB (Preview)</span>
-            <pre className="text-xs text-gray-700 bg-gray-50 p-3 rounded-lg border border-fb-border font-mono overflow-x-auto leading-normal whitespace-pre-wrap">
-              {generateAiDoc()}
-            </pre>
-          </div>
         </div>
       </div>
     </>

@@ -1,7 +1,6 @@
 import axios from 'axios';
-import { IAiGateway, ChatRequestPayload, ChatResponseData, SyncKbResponseData, ChatImageInput } from './types';
+import { IAiGateway, ChatRequestPayload, ChatResponseData, ChatImageInput } from './types';
 import { env } from '../../config/env';
-import { ProductDTO } from '@fakebook/shared';
 
 const client = axios.create({
   baseURL: env.AI_BASE_URL,
@@ -26,7 +25,7 @@ export const liveAiGateway: IAiGateway = {
     } catch (error: any) {
       console.error('❌ Lỗi kết nối AI Server:', error.message);
       return {
-        reply: 'Dạ hệ thống tư vấn tự động hiện đang bận, em xin phép tạm chuyển cuộc trò chuyện cho nhân viên hỗ trợ mình ngay ạ.',
+        reply: 'Dạ em chưa tiếp kịp tin nhắn này, mình gửi lại giúp em nhé ạ.',
         confidence: 0,
         handoff: true,
         handoffReason: 'AI_SERVER_ERROR',
@@ -47,6 +46,7 @@ export const liveAiGateway: IAiGateway = {
       form.append('customer', JSON.stringify(payload.customer));
       form.append('channel', payload.channel);
       form.append('text', payload.message.text || '');
+      form.append('productContext', JSON.stringify(payload.productContext || []));
       form.append('conversationHistory', JSON.stringify(payload.conversationHistory));
       form.append('businessRules', JSON.stringify(payload.businessRules));
       form.append('image', new Blob([image.buffer as any], { type: image.mimetype }), image.filename);
@@ -65,7 +65,7 @@ export const liveAiGateway: IAiGateway = {
     } catch (error: any) {
       console.error('❌ Lỗi nhận diện ảnh AI:', error.message);
       return {
-        reply: 'Dạ hệ thống nhận diện ảnh hiện đang bận, em xin chuyển tư vấn viên hỗ trợ mình ngay ạ.',
+        reply: 'Dạ em chưa nhận diện được ảnh này, mình gửi lại giúp em bức ảnh rõ hơn nhé ạ.',
         confidence: 0,
         handoff: true,
         handoffReason: 'AI_SERVER_ERROR',
@@ -73,34 +73,6 @@ export const liveAiGateway: IAiGateway = {
         retrievedProducts: [],
         debug: { error: error.message, code: 'AI_SERVER_ERROR' },
       };
-    }
-  },
-
-  async syncKb(products: ProductDTO[]): Promise<SyncKbResponseData> {
-    try {
-      const response = await client.post(
-        '/v1/kb/products/sync',
-        {
-          source: 'product_crm',
-          syncMode: 'full',
-          products,
-        },
-        {
-          headers: {
-            'Authorization': `Bearer ${env.AI_API_KEY}`,
-            'Content-Type': 'application/json',
-          },
-        }
-      );
-      
-      if (response.data && response.data.success && response.data.data) {
-        return response.data.data;
-      }
-      
-      throw new Error(response.data?.error?.message || 'Lỗi đồng bộ sản phẩm');
-    } catch (error: any) {
-      console.error('❌ Lỗi đồng bộ AI Knowledge Base:', error.message);
-      throw error;
     }
   },
 };

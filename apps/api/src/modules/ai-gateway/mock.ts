@@ -1,4 +1,4 @@
-import { IAiGateway, ChatRequestPayload, ChatResponseData, SyncKbResponseData, ChatImageInput } from './types';
+import { IAiGateway, ChatRequestPayload, ChatResponseData, ChatImageInput } from './types';
 import prisma from '../../lib/prisma';
 import { ProductDTO } from '@fakebook/shared';
 
@@ -20,10 +20,31 @@ export const mockAiGateway: IAiGateway = {
     // "khong" (không) matching the complaint keyword "hong", or "ten" matching "te".
     const hasWord = (kw: string) =>
       new RegExp(`(^|[^a-z0-9])${norm(kw)}([^a-z0-9]|$)`).test(normalized);
+    const productChangeRe = /\b(?:(?:mua|lay|chon|xem|tim|kiem|doi)(?:\s+(?:sang|qua|lai))?\s+(?:cai|mau|mon|san pham|loai|hang)\s+khac|(?:cai|mau|mon|san pham|loai|hang)\s+khac|khong\s+(?:lay|chot|mua|thich|ung))\b/;
+    const bareOrderRejectionRe = /^(?:khong|ko|k|hong|thoi|bo qua|khong dau|khong can|khong nua|huy|huy don)(?:\s+(?:a|nha|nhe|shop|em|anh|chi))*$/;
+    const wantsProductChange = productChangeRe.test(normalized);
+    const rejectsActiveOrderChoice = Boolean(payload.businessRules.activeOrderWorkflow) && bareOrderRejectionRe.test(normalized);
     const isSmallTalk = /^(xin )?chao( shop| ban| em| anh| chi| ad)?$/.test(normalized)
       || /^(hi|hello|hey|alo|aloo)( shop| ban| em| anh| chi| ad)?$/.test(normalized)
       || /^(shop|em|ad|admin) oi$/.test(normalized)
       || /^(cam on|thanks|thank you|tks|ok|oke|okie|da|vang|uh|um|bye|tam biet)$/.test(normalized);
+
+    if (wantsProductChange || rejectsActiveOrderChoice) {
+      return {
+        reply: 'Dạ được ạ. Mình muốn xem sang món nào, hay cho em xin tầm giá để em gợi ý lại cho đúng nhu cầu nhé?',
+        confidence: 0.9,
+        handoff: false,
+        handoffReason: null,
+        tags: [],
+        retrievedProducts: [],
+        debug: {
+          intent: 'PRODUCT_CHANGE',
+          retrievalQuery: text,
+          model: 'mock-product-change-v1',
+          latencyMs: 20,
+        },
+      };
+    }
 
     // 1. Phone number detection
     const phoneRegex = /\b0\d{9}\b/;
@@ -87,6 +108,22 @@ export const mockAiGateway: IAiGateway = {
       hasWord('lay hang') ||
       hasWord('order')
     ) {
+      if (payload.businessRules.allowCreateOrder) {
+        return {
+          reply: 'Dạ em hỗ trợ mình lên đơn được ạ. Em cần xác nhận sản phẩm, số điện thoại và địa chỉ giao hàng trước khi tạo đơn nhé.',
+          confidence: 0.98,
+          handoff: false,
+          handoffReason: null,
+          tags: ['Cần chốt đơn'],
+          retrievedProducts: [],
+          debug: {
+            intent: 'ORDER_INTENT',
+            orderWorkflow: 'collect_slots',
+            model: 'mock-order-workflow',
+            latencyMs: 30,
+          },
+        };
+      }
       return {
         reply: 'Dạ, em thấy mình đang có nhu cầu đặt mua sản phẩm. Em xin phép chuyển thông tin này cho bộ phận bán hàng hỗ trợ lên đơn nhanh nhất cho mình ạ.',
         confidence: 0.98,
@@ -224,16 +261,6 @@ export const mockAiGateway: IAiGateway = {
       tags: ['Ngoài dữ liệu'],
       retrievedProducts: [],
       debug: { intent: 'IMAGE_PRODUCT_SEARCH', model: 'mock' },
-    };
-  },
-
-  async syncKb(products: ProductDTO[]): Promise<SyncKbResponseData> {
-    return {
-      received: products.length,
-      indexed: products.length,
-      failed: 0,
-      indexName: 'products_mock_index',
-      embeddingModel: 'mock-embedding-v3',
     };
   },
 };

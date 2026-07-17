@@ -77,7 +77,7 @@ Sau khi `pnpm setup`, mở **`.env`** ở thư mục gốc và điền các key 
 | `AI_MODE` | Tuỳ chọn | `live` gọi AI core thật, `mock` chạy không cần AI (default `mock`). |
 | `AI_BASE_URL` | Tuỳ chọn | URL AI core FastAPI (default `http://localhost:8000`). |
 | `AI_API_KEY` | **Bắt buộc khi `AI_MODE=live`** | Shared secret giữa Express và AI core — **phải trùng** giá trị `AI_API_KEY` phía AI (cùng trường, trong cùng file `.env`). |
-| `AI_TIMEOUT_MS` | Tuỳ chọn | Timeout gọi `/v1/chat` (default `15000`). |
+| `AI_TIMEOUT_MS` | Tuỳ chọn | Timeout gọi `/v1/chat` (default `45000`; agent có thể qua 2 vòng LLM). |
 | `AI_IMAGE_TIMEOUT_MS` | Tuỳ chọn | Timeout gọi `/v1/chat/image` (default `60000`). |
 | `AI_MIN_CONFIDENCE` | Tuỳ chọn | Ngưỡng tự tin dưới thì handoff (default `0.65`). |
 | `AI_HISTORY_LIMIT` | Tuỳ chọn | Số tin gần nhất gửi cho AI làm ngữ cảnh (default `10`). |
@@ -86,9 +86,12 @@ Sau khi `pnpm setup`, mở **`.env`** ở thư mục gốc và điền các key 
 
 | Trường | Bắt buộc? | Mô tả |
 |---|---|---|
-| `PANCAKE_PAGE_ID` | **Bắt buộc** để bật polling | Pancake page ID (vd `949434838251404`). |
-| `PANCAKE_ACCESS_TOKEN` | **Bắt buộc** để bật polling | User access token từ Pancake UI; app tự sinh page access token. |
+| `PANCAKE_PAGES_JSON` | Khuyến nghị cho production | JSON array nhiều page, vd `[{"pageId":"PAGE_ID","accessToken":"USER_TOKEN","productCode":"GDU0001"}]`. Mỗi page bán 1 sản phẩm; dùng `productCode` từ DB hoặc inline `product`. |
+| `PANCAKE_PAGE_ID` | Fallback single-page | Pancake page ID khi không dùng `PANCAKE_PAGES_JSON`. |
+| `PANCAKE_ACCESS_TOKEN` | Fallback single-page | User access token từ Pancake UI; app tự sinh page access token. |
 | `PANCAKE_PAGE_ACCESS_TOKEN` | Tuỳ chọn | Dùng trực tiếp thay vì tự sinh; để trống cho luồng tự sinh. |
+| `PANCAKE_PRODUCT_CODE` | Tuỳ chọn | Single-page product code khi không dùng `PANCAKE_PAGES_JSON`. |
+| `PANCAKE_PRODUCT_JSON` | Tuỳ chọn | Inline product JSON cho single-page mode, tránh phụ thuộc product DB cho sản phẩm. |
 | `PANCAKE_POLLING_ENABLED` | Tuỳ chọn | `true`/`false` (default `false`). |
 | `PANCAKE_POLL_INTERVAL_MS` | Tuỳ chọn | Chu kỳ poll (default `10000`, tối thiểu `3000`). |
 | `PANCAKE_CHANNEL_NAME` | Tuỳ chọn | Tên channel gửi AI (default `pancake`). |
@@ -99,6 +102,18 @@ Sau khi `pnpm setup`, mở **`.env`** ở thư mục gốc và điền các key 
 | Trường | Bắt buộc? | Mô tả |
 |---|---|---|
 | `VITE_API_BASE_URL` | Tuỳ chọn | Base URL Express mà web gọi. Dùng `http://localhost:4000/api` (IPv4/IPv6 đều ổn). Đổi nếu deploy. |
+
+#### Staff authentication (apps/api)
+
+| Trường | Bắt buộc? | Mô tả |
+|---|---|---|
+| `ADMIN_EMAIL` | **Bắt buộc lần đầu** | Email admin seed khi DB chưa có user `ADMIN`. |
+| `ADMIN_PASSWORD` | **Bắt buộc lần đầu** | Mật khẩu ≥ 12 ký tự. Chỉ dùng khi bootstrap admin. |
+| `ADMIN_NAME` | Tuỳ chọn | Tên hiển thị (default `Administrator`). |
+| `WEB_ORIGIN` | Tuỳ chọn | Origin frontend cho CORS + cookie credentials (default `http://localhost:5173`). |
+| `NODE_ENV` | Tuỳ chọn | `development` / `production` / `test`. Production bật cookie `Secure`. |
+
+Sau khi admin đã tồn tại, thiếu `ADMIN_*` không chặn startup. Đăng nhập tại `/login`; quản lý user tại `/users` (ADMIN only). Session cookie `fakebook_session` HttpOnly, 8 giờ.
 
 #### Lõi AI Python (backend)
 

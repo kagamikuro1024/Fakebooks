@@ -4,8 +4,11 @@ import path from 'path';
 import fs from 'fs';
 import prisma from '../../lib/prisma';
 import { aiGateway } from '../ai-gateway';
+import { ChatResponseData } from '../ai-gateway/types';
 import { env } from '../../config/env';
 import { ok, fail } from '../../lib/response';
+import { getActiveOrderWorkflowState, maybeHandleOrderWorkflow, OrderWorkflowResult } from '../orders/order-workflow.service';
+import { submitConfirmedPosOrder, tagPancakeConversationNeedAssistance } from '../pancake/pancake.service';
 
 export const conversationsRouter = Router();
 export const chatRouter = Router();
@@ -32,6 +35,88 @@ function handoffSystemMessage(reason: string | null): string {
     default:
       return 'Hệ thống đã chuyển hội thoại sang cho nhân viên hỗ trợ.';
   }
+}
+
+function orderWorkflowToChatResponse(result: OrderWorkflowResult): ChatResponseData {
+  return {
+    reply: result.reply,
+    confidence: result.confidence,
+    handoff: result.handoff,
+    handoffReason: result.handoffReason as any,
+    tags: result.tags,
+    retrievedProducts: result.products,
+    debug: result.debug,
+  };
+}
+
+async function persistAssistantResult(
+  conversation: {
+    id: string;
+    handoffReason: string | null;
+    externalId?: string | null;
+    metadata?: any;
+  },
+  userMessage: string,
+  result: ChatResponseData,
+  rawRequest: any,
+  latencyMs: number
+) {
+  const errorCode = result.handoffReason === 'AI_SERVER_ERROR' ? 'AI_SERVER_ERROR' : null;
+  await prisma.aiLog.create({
+    data: {
+      conversationId: conversation.id,
+      userMessage,
+      aiResponse: result.reply,
+      confidence: result.confidence,
+      handoff: result.handoff,
+      handoffReason: result.handoffReason,
+      retrievedProducts: result.retrievedProducts as any,
+      rawRequest: rawRequest as any,
+      rawResponse: result as any,
+      latencyMs,
+      errorCode,
+    },
+  });
+
+  const hasProducts = result.retrievedProducts && result.retrievedProducts.length > 0;
+  const aiMsg = await prisma.message.create({
+    data: {
+      conversationId: conversation.id,
+      senderType: 'AI',
+      content: result.reply,
+      messageType: hasProducts ? 'product_cards' : 'text',
+      metadata: (hasProducts ? { products: result.retrievedProducts } : null) as any,
+    },
+  });
+
+  let finalHandoffReason = conversation.handoffReason;
+  if (result.handoff) {
+    const isTransientError = result.handoffReason === 'AI_SERVER_ERROR';
+    const finalStatus = isTransientError ? 'BOT' : 'HUMAN';
+    finalHandoffReason = isTransientError ? conversation.handoffReason : result.handoffReason;
+    await prisma.conversation.update({
+      where: { id: conversation.id },
+      data: { status: finalStatus, handoffReason: finalHandoffReason, lastMessage: result.reply },
+    });
+    if (!isTransientError) {
+      const updated = await prisma.conversation.findUnique({ where: { id: conversation.id } });
+      if (updated) {
+        await prisma.message.create({
+          data: { conversationId: conversation.id, senderType: 'SYSTEM', content: handoffSystemMessage(result.handoffReason), messageType: 'text' },
+        });
+        await tagPancakeConversationNeedAssistance(updated, result.handoffReason);
+      }
+    }
+  } else {
+    await prisma.conversation.update({ where: { id: conversation.id }, data: { lastMessage: result.reply } });
+  }
+
+  return {
+    aiMessage: aiMsg,
+    products: result.retrievedProducts,
+    ai: { confidence: result.confidence, handoff: result.handoff, handoffReason: finalHandoffReason, latencyMs },
+    order: result.debug?.orderDraftId ? { id: result.debug.orderDraftId, workflow: result.debug.orderWorkflow } : null,
+  };
 }
 
 const imageUpload = multer({
@@ -138,6 +223,8 @@ conversationsRouter.post('/:id/handoff', async (req, res) => {
       },
     });
 
+    await tagPancakeConversationNeedAssistance(updated, reason || 'MANUAL');
+
     return ok(res, updated);
   } catch (error: any) {
     console.error('❌ Lỗi khi chuyển giao thủ công:', error);
@@ -157,7 +244,14 @@ conversationsRouter.post('/:id/resume-ai', async (req, res) => {
 
     const updated = await prisma.conversation.update({
       where: { id },
-      data: { status: 'BOT', handoffReason: null },
+      data: {
+        status: 'BOT',
+        handoffReason: null,
+        metadata: {
+          ...((conversation.metadata as Record<string, any> | null) || {}),
+          pancakeBotTurnStartedAt: new Date().toISOString(),
+        },
+      },
     });
 
     await prisma.message.create({
@@ -213,6 +307,7 @@ chatRouter.post('/send', async (req, res) => {
       role: msg.senderType === 'CUSTOMER' ? ('customer' as const) : ('assistant' as const),
       content: msg.content,
     }));
+    const orderWorkflowState = await getActiveOrderWorkflowState(conversationId);
 
     const aiRequestPayload = {
       conversationId,
@@ -221,67 +316,54 @@ chatRouter.post('/send', async (req, res) => {
       message: { id: customerMsg.id, text: message.trim(), type: 'text' as const, timestamp: customerMsg.createdAt.toISOString() },
       conversationHistory: historyPayload,
       businessRules: {
-        allowCreateOrder: false,
+        allowCreateOrder: env.ORDER_FLOW_ENABLED === 'true',
         allowDiscountPromise: false,
         handoffWhenPhoneDetected: true,
         handoffWhenLowConfidence: true,
         minConfidence: env.AI_MIN_CONFIDENCE,
+        activeOrderWorkflow: orderWorkflowState.active,
+        activeOrderStatus: orderWorkflowState.status,
       },
     };
 
     const start = Date.now();
-    const result = await aiGateway.chat(aiRequestPayload);
+    const aiResult = await aiGateway.chat(aiRequestPayload);
+    const orderResult = await maybeHandleOrderWorkflow({
+      conversation,
+      text: message.trim(),
+      allowStart: true,
+      aiResult,
+    });
+    let result = orderResult ? orderWorkflowToChatResponse(orderResult) : aiResult;
+    if (orderResult?.debug?.orderWorkflow === 'confirmed') {
+      try {
+        result = await submitConfirmedPosOrder(
+          { pageId: String((conversation.metadata as any)?.pancakePageId || env.PANCAKE_PAGE_ID || '') },
+          conversation,
+          result,
+        ) as ChatResponseData;
+      } catch (error: any) {
+        result = {
+          ...result,
+          reply: 'Dạ đơn đã đủ thông tin nhưng hệ thống POS chưa nhận được đơn. Em chuyển nhân viên kiểm tra và lên đơn giúp mình ngay ạ.',
+          handoff: true,
+          handoffReason: 'POS_ORDER_ERROR' as any,
+          tags: [...result.tags, 'Lỗi tạo đơn POS'],
+          debug: { ...result.debug, posOrderError: error.message },
+        };
+      }
+    }
     const latencyMs = Date.now() - start;
 
-    const errorCode = result.handoffReason === 'AI_SERVER_ERROR' ? 'AI_SERVER_ERROR' : null;
-    await prisma.aiLog.create({
-      data: {
-        conversationId,
-        userMessage: message.trim(),
-        aiResponse: result.reply,
-        confidence: result.confidence,
-        handoff: result.handoff,
-        handoffReason: result.handoffReason,
-        retrievedProducts: result.retrievedProducts as any,
-        rawRequest: aiRequestPayload as any,
-        rawResponse: result as any,
-        latencyMs,
-        errorCode,
-      },
-    });
+    const persisted = await persistAssistantResult(
+      conversation,
+      message.trim(),
+      result,
+      orderResult ? { aiPayload: aiRequestPayload, aiResult, source: 'order-workflow', phase: 'ai_order_intent' } : aiRequestPayload,
+      latencyMs
+    );
 
-    const hasProducts = result.retrievedProducts && result.retrievedProducts.length > 0;
-    const aiMsg = await prisma.message.create({
-      data: {
-        conversationId,
-        senderType: 'AI',
-        content: result.reply,
-        messageType: hasProducts ? 'product_cards' : 'text',
-        metadata: (hasProducts ? { products: result.retrievedProducts } : null) as any,
-      },
-    });
-
-    let finalHandoffReason = conversation.handoffReason;
-    if (result.handoff) {
-      const finalStatus = result.handoffReason === 'AI_SERVER_ERROR' ? 'PAUSED' : 'HUMAN';
-      finalHandoffReason = result.handoffReason;
-      await prisma.conversation.update({
-        where: { id: conversationId },
-        data: { status: finalStatus, handoffReason: finalHandoffReason, lastMessage: result.reply },
-      });
-      await prisma.message.create({
-        data: { conversationId, senderType: 'SYSTEM', content: handoffSystemMessage(result.handoffReason), messageType: 'text' },
-      });
-    } else {
-      await prisma.conversation.update({ where: { id: conversationId }, data: { lastMessage: result.reply } });
-    }
-
-    return ok(res, {
-      customerMessage: customerMsg,
-      aiMessage: aiMsg,
-      products: result.retrievedProducts,
-      ai: { confidence: result.confidence, handoff: result.handoff, handoffReason: finalHandoffReason, latencyMs },
-    });
+    return ok(res, { customerMessage: customerMsg, ...persisted });
   } catch (error: any) {
     console.error('❌ Lỗi khi gửi tin nhắn:', error);
     return fail(res, 'SEND_MESSAGE_FAILED', error.message || 'Có lỗi xảy ra.');
@@ -397,15 +479,19 @@ chatRouter.post('/send-image', imageUpload.single('image'), async (req, res) => 
 
     let finalHandoffReason = conversation.handoffReason;
     if (result.handoff) {
-      const finalStatus = result.handoffReason === 'AI_SERVER_ERROR' ? 'PAUSED' : 'HUMAN';
-      finalHandoffReason = result.handoffReason;
-      await prisma.conversation.update({
+      const isTransientError = result.handoffReason === 'AI_SERVER_ERROR';
+      const finalStatus = isTransientError ? 'BOT' : 'HUMAN';
+      finalHandoffReason = isTransientError ? conversation.handoffReason : result.handoffReason;
+      const updated = await prisma.conversation.update({
         where: { id: conversationId },
         data: { status: finalStatus, handoffReason: finalHandoffReason, lastMessage: result.reply },
       });
-      await prisma.message.create({
-        data: { conversationId, senderType: 'SYSTEM', content: handoffSystemMessage(result.handoffReason), messageType: 'text' },
-      });
+      if (!isTransientError) {
+        await prisma.message.create({
+          data: { conversationId, senderType: 'SYSTEM', content: handoffSystemMessage(result.handoffReason), messageType: 'text' },
+        });
+        await tagPancakeConversationNeedAssistance(updated, result.handoffReason);
+      }
     } else {
       await prisma.conversation.update({ where: { id: conversationId }, data: { lastMessage: result.reply } });
     }

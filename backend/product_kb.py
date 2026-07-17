@@ -91,6 +91,16 @@ def canonical_category_query(text: str | None) -> str:
         if any(_contains_phrase(normalized, phrase) for phrase in phrases):
             matches.append(canonical)
 
+    # When the user names a specific subtype (e.g., "quat tran"), keep that token
+    # in the query so retrieval ranks the right form higher than generic category matches.
+    category = detect_category(text)
+    if category:
+        info = CATEGORY_SUBTYPES.get(category)
+        if info:
+            for subtype in info["subtypes"]:
+                if _contains_phrase(normalized, subtype):
+                    matches.append(subtype)
+
     return " ".join(dict.fromkeys(matches))
 
 

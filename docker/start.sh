@@ -38,21 +38,23 @@ pnpm db:seed:demo
 
 # 3. Start Python FastAPI Server
 echo "🐍 Starting FastAPI AI Server on port 8000..."
+export PORT=8000
+export DATABASE_URL="${DATABASE_URL:-postgresql://postgres:postgres@localhost:5432/fakebook_ai?schema=public}"
+export PUBLIC_BASE_URL="${PUBLIC_BASE_URL:-https://some1oe-tamdaphucloctho.hf.space}"
+export WEB_ORIGIN="${WEB_ORIGIN:-$PUBLIC_BASE_URL}"
+export AI_API_KEY="${AI_API_KEY:-mock_key}"
+export AI_BASE_URL="${AI_BASE_URL:-http://127.0.0.1:8000}"
+export AI_MODE="${AI_MODE:-live}"
+export EXPRESS_PUBLIC_BASE_URL="${EXPRESS_PUBLIC_BASE_URL:-$PUBLIC_BASE_URL}"
+export AI_PUBLIC_BASE_URL="${AI_PUBLIC_BASE_URL:-$PUBLIC_BASE_URL}"
 cd /app/backend
 source .venv/bin/activate
-export PORT=8000
-export AI_API_KEY=mock_key
 python3 -m uvicorn ai_server:app --host 127.0.0.1 --port 8000 &
 
 # 4. Start Express API Server
 echo "🚀 Starting Express API Server on port 4000..."
 cd /app/apps/api
 export PORT=4000
-export DATABASE_URL="postgresql://postgres:postgres@localhost:5432/fakebook_ai?schema=public"
-export PUBLIC_BASE_URL="http://localhost:7860"
-export AI_MODE="live"
-export AI_BASE_URL="http://127.0.0.1:8000"
-export AI_API_KEY="mock_key"
 node dist/index.js &
 
 # 5. Start Nginx
