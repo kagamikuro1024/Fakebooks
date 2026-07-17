@@ -38,6 +38,7 @@ export interface ChatRequestPayload {
     minConfidence: number;
     activeOrderWorkflow?: boolean;
     activeOrderStatus?: string | null;
+    activePosOrderId?: string | null;
   };
 }
 

@@ -668,7 +668,7 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
           confidence: 0.95,
           handoff: false,
           handoffReason: null,
-          tags: ['Cần địa chỉ', 'Cần sửa địa chỉ'],
+          tags: ['Cần địa chỉ', 'Cần sửa địa chỉ', 'mua'],
           products: productsFromItems(items),
           draft: { id: updated.id, status: updated.status },
           debug: { orderWorkflow: 'incomplete_address_after_confirmation', orderDraftId: updated.id },
@@ -686,7 +686,7 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
         confidence: 0.96,
         handoff: false,
         handoffReason: null,
-        tags: ['Đã xác nhận đơn'],
+        tags: ['Đã xác nhận đơn', 'chot'],
         products: productsFromItems(items),
         draft: { id: updated.id, status: updated.status },
         debug: {
@@ -706,7 +706,7 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
         confidence: 0.88,
         handoff: false,
         handoffReason: null,
-        tags: ['Cần sửa đơn'],
+        tags: ['Cần sửa đơn', 'mua'],
         products: productsFromItems(items),
         draft: { id: updated.id, status: updated.status },
         debug: { orderWorkflow: 'confirmation_rejected', orderDraftId: updated.id },
@@ -768,7 +768,7 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
       confidence: 0.82,
       handoff: false,
       handoffReason: null,
-      tags: ['Cần chọn sản phẩm'],
+      tags: ['Cần chọn sản phẩm', 'mua'],
       products: candidates.slice(0, 3),
       draft: { id: updated.id, status: updated.status },
       debug: { orderWorkflow: 'missing_product', orderDraftId: updated.id },
@@ -787,7 +787,7 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
       confidence: 0.9,
       handoff: false,
       handoffReason: null,
-      tags: ['Cần SĐT'],
+      tags: ['Cần SĐT', 'mua'],
       products: productsFromItems(items),
       draft: { id: updated.id, status: updated.status },
       debug: { orderWorkflow: 'missing_phone', orderDraftId: updated.id },
@@ -807,7 +807,7 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
       confidence: 0.9,
       handoff: false,
       handoffReason: null,
-      tags: ['Cần địa chỉ'],
+      tags: ['Cần địa chỉ', 'mua'],
       products: productsFromItems(items),
       draft: { id: updated.id, status: updated.status },
       debug: { orderWorkflow: 'missing_address', orderDraftId: updated.id },
@@ -830,7 +830,7 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
       confidence: 0.9,
       handoff: false,
       handoffReason: null,
-      tags: ['Cần địa chỉ', 'Cần sửa địa chỉ'],
+      tags: ['Cần địa chỉ', 'Cần sửa địa chỉ', 'mua'],
       products: productsFromItems(items),
       draft: { id: updated.id, status: updated.status },
       debug: { orderWorkflow: 'incomplete_address', orderDraftId: updated.id, rawAddress },
@@ -858,7 +858,7 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
         confidence: 0.9,
         handoff: false,
         handoffReason: null,
-        tags: ['Chờ xác nhận đơn', 'Cần khách kiểm tra địa chỉ'],
+        tags: ['Chờ xác nhận đơn', 'Cần khách kiểm tra địa chỉ', 'chot'],
         products: productsFromItems(items),
         draft: { id: updated.id, status: updated.status },
         debug: { orderWorkflow: 'address_unverified_awaiting_confirmation', orderDraftId: updated.id, addressValidation: validation },
@@ -879,7 +879,7 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
       confidence: 0.9,
       handoff: false,
       handoffReason: null,
-      tags: ['Cần sửa địa chỉ'],
+      tags: ['Cần sửa địa chỉ', 'mua'],
       products: productsFromItems(items),
       draft: { id: updated.id, status: updated.status },
       debug: { orderWorkflow: 'address_needs_fix', orderDraftId: updated.id, addressValidation: validation },
@@ -901,7 +901,7 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
       confidence: 0.8,
       handoff: true,
       handoffReason: 'ORDER_INTENT',
-      tags: ['Cần chốt đơn', 'Cần kiểm tra địa chỉ'],
+      tags: ['Cần chốt đơn', 'Cần kiểm tra địa chỉ', 'mua'],
       products: productsFromItems(items),
       draft: { id: updated.id, status: updated.status },
       debug: { orderWorkflow: 'address_check_failed', orderDraftId: updated.id, addressValidation: validation },
@@ -925,9 +925,62 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
     confidence: 0.94,
     handoff: false,
     handoffReason: null,
-    tags: ['Chờ xác nhận đơn'],
+    tags: ['Chờ xác nhận đơn', 'chot'],
     products: productsFromItems(items),
     draft: { id: updated.id, status: updated.status },
     debug: { orderWorkflow: 'awaiting_final_confirmation', orderDraftId: updated.id, addressValidation: validation },
+  };
+}
+
+export async function findExpiredOrderDrafts(): Promise<Array<{ id: string; conversationId: string }>> {
+  if (env.ORDER_FLOW_ENABLED !== 'true') return [];
+  const rows = await prisma.$queryRaw<Array<{ id: string; conversation_id: string }>>`
+    SELECT id, conversation_id
+    FROM order_drafts
+    WHERE status = 'AWAITING_FINAL_CONFIRMATION'
+      AND updated_at <= now() - interval '30 minutes'
+    ORDER BY updated_at ASC
+    LIMIT 50
+  `;
+  return rows.map((row) => ({ id: row.id, conversationId: row.conversation_id }));
+}
+
+export async function confirmExpiredOrderDraft(id: string): Promise<{
+  conversationId: string;
+  result: OrderWorkflowResult;
+} | null> {
+  const rows = await prisma.$queryRaw<OrderDraftRow[]>`
+    UPDATE order_drafts
+    SET status = 'CONFIRMED',
+        final_confirmation_text = 'AUTO_CONFIRM_30_MINUTES',
+        confirmed_at = now(),
+        updated_at = now()
+    WHERE id = ${id}
+      AND status = 'AWAITING_FINAL_CONFIRMATION'
+      AND updated_at <= now() - interval '30 minutes'
+    RETURNING *
+  `;
+  if (!rows[0]) return null;
+  const draft = mapOrderDraftRow(rows[0]);
+  const items = itemsFromJson(draft.items);
+  return {
+    conversationId: draft.conversationId,
+    result: {
+      reply: buildConfirmedReply(items, draft.phone, draft.normalizedAddress || draft.rawAddress),
+      confidence: 1,
+      handoff: false,
+      handoffReason: null,
+      tags: ['chot'],
+      products: productsFromItems(items),
+      draft: { id: draft.id, status: draft.status },
+      debug: {
+        orderWorkflow: 'confirmed',
+        autoConfirmedAfterMinutes: 30,
+        orderDraftId: draft.id,
+        phone: draft.phone,
+        address: draft.normalizedAddress || draft.rawAddress,
+        addressValidation: draft.addressValidation,
+      },
+    },
   };
 }

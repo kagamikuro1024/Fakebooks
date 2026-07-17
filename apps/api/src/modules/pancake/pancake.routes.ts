@@ -246,7 +246,7 @@ function buildInput(body: any, existing?: PancakePageConfigRow | null): PancakeP
     product: normalizeProduct(body.product) ?? existing?.product ?? null,
     needAssistanceTagId: trimOptional(body.needAssistanceTagId) ?? existing?.needAssistanceTagId ?? null,
     needAssistanceTagName:
-      trimOptional(body.needAssistanceTagName) ?? existing?.needAssistanceTagName ?? (env.PANCAKE_NEED_ASSISTANCE_TAG_NAME || 'Need assistance'),
+      trimOptional(body.needAssistanceTagName) ?? existing?.needAssistanceTagName ?? (env.PANCAKE_NEED_ASSISTANCE_TAG_NAME || 'need help'),
   };
 }
 

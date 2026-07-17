@@ -1,6 +1,6 @@
 ---
 id: small_talk
-description: Greeting, small talk, or casual opening messages that do not ask about any specific product, order, or complaint.
+description: Use for greetings, small talk, or casual opening messages that do not ask about a specific product, order, or complaint.
 semantic_examples:
   - hello
   - hi

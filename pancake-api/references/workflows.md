@@ -83,6 +83,15 @@ Success shape:
 {"id":"MESSAGE_ID","success":true,"original_error":null}
 ```
 
+### Product introductions with images
+
+1. Resolve the live POS variation and prefer `product.image`, falling back to `variation.images[0]`.
+2. Send the introduction text normally.
+3. Upload the image through `POST /pages/{page_id}/upload_contents`.
+4. Send the returned ID in a second request using `content_ids` only.
+
+Do not combine `message` and `content_ids`; Pancake documents them as mutually exclusive. Image failure must not suppress the text reply.
+
 ## 5. Practical decision rule for replying
 
 1. List conversations
@@ -121,3 +130,21 @@ curl -sS -X POST \
   -H 'Content-Type: application/json' \
   -d '{"action":"reply_inbox","message":"Hello from Pancake API"}'
 ```
+
+## 7. Create a Pancake POS order safely
+
+1. List shops with `GET /shops`; use the returned numeric shop ID.
+2. Resolve the live product and variation with `GET /shops/{SHOP_ID}/products/variations`; persist its `product_id`, variation `id`, price, and warehouse ID. Never substitute a local SKU or guessed ID.
+3. Resolve province, district, and commune through `/geo/*` endpoints. Keep IDs only when verified from API output; do not invent missing address components.
+4. Require customer-provided phone, ward/commune, province/city, items, quantities, and explicit confirmation before `POST /shops/{SHOP_ID}/orders`.
+5. Send `shop_id`, billing fields, `items`, `warehouse_id`, and `shipping_address` according to the current request schema. Treat the returned order `id`/`system_id` as the write receipt and persist it as an idempotency guard.
+
+All POS calls use `https://pos.pages.fm/api/v1` with `api_key` in the query string. Keep the key server-side and redact it from logs.
+
+## 8. Answer customer shipping-status questions safely
+
+1. Detect shipping-status requests such as “đơn đang ở đâu”, “đơn đã gửi chưa”, “bao giờ giao”, and “mã vận đơn là gì” separately from cancellation requests.
+2. Resolve the exact POS order ID previously persisted for that conversation. Never select another customer's order merely because it is the latest order.
+3. Query the live order with `GET /shops/{SHOP_ID}/orders/{ORDER_ID}` before every status reply.
+4. Ground the response only in documented fields: `status`/`status_name`, `partner.partner_status`, `partner.partner_name`, and `partner.extend_code` or `partner.order_number_vtp`.
+5. Do not invent the carrier, tracking code, current location, or delivery estimate. If the order is not uniquely identified, the status is unknown, or POS fails, hand off with `need help`.

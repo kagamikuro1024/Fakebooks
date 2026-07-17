@@ -8,6 +8,7 @@ from unittest.mock import patch
 from app import llm
 from app.agent import Agent
 from app.contracts import ChatRequest, RetrievedProductDTO
+from app.tools import get_shipping_status
 
 
 class Response:
@@ -33,6 +34,19 @@ class NoFanResponse(Response):
             "remain_quantity": 2,
             "product": {"name": "Nồi cơm điện Toshiba"},
         }]}
+
+
+class ShippingResponse(Response):
+    def json(self):
+        return {"data": {
+            "status": 2,
+            "status_name": "Đã gửi hàng",
+            "partner": {
+                "partner_name": "GHN",
+                "partner_status": "Đang giao hàng",
+                "extend_code": "GHN123",
+            },
+        }}
 
 
 class AgentTest(unittest.TestCase):
@@ -73,12 +87,38 @@ class AgentTest(unittest.TestCase):
             "display_id": "POS-1",
             "retail_price": 750500,
             "remain_quantity": 4,
+            "images": ["https://cdn.example.com/variation.png"],
             "product": {"name": "Quạt đứng Toshiba", "manipulation_warehouses": ["warehouse-1"]},
         })).model_dump()
 
         self.assertEqual(product["posVariationId"], "variation-1")
         self.assertEqual(product["posProductId"], "product-1")
         self.assertEqual(product["posWarehouseId"], "warehouse-1")
+        self.assertEqual(product["imageUrl"], "https://cdn.example.com/variation.png")
+
+    @patch("app.tools.requests.get", return_value=ShippingResponse())
+    def test_shipping_status_tool_returns_grounded_pos_fields(self, get):
+        result = get_shipping_status({"orderId": "order-1"})
+
+        self.assertEqual(result, {
+            "ok": True,
+            "orderId": "order-1",
+            "status": 2,
+            "statusName": "Đã gửi hàng",
+            "partnerName": "GHN",
+            "partnerStatus": "Đang giao hàng",
+            "trackingCode": "GHN123",
+        })
+        self.assertIn("/orders/order-1", get.call_args.args[0])
+
+    @patch("app.agent.get_shipping_status", return_value={"ok": True, "orderId": "order-1"})
+    def test_agent_limits_shipping_tool_to_the_active_order(self, lookup):
+        self.assertTrue(Agent._run_tool("get_shipping_status", {"orderId": "order-1"}, "order-1")["ok"])
+        self.assertEqual(
+            Agent._run_tool("get_shipping_status", {"orderId": "other-order"}, "order-1"),
+            {"ok": False, "error": "ORDER_NOT_IDENTIFIED"},
+        )
+        lookup.assert_called_once_with({"orderId": "order-1"})
 
     def test_gemma_thought_is_removed_before_json_validation(self):
         self.assertEqual(
@@ -87,7 +127,7 @@ class AgentTest(unittest.TestCase):
         )
 
     @patch("app.agent.requests.get", return_value=Response())
-    def test_one_agent_gets_system_prompt_all_skills_and_inventory(self, get):
+    def test_one_agent_loads_only_the_needed_sales_skill_and_inventory(self, get):
         response = self.agent.process_chat(ChatRequest.model_validate({
             "message": {"text": "quạt Toshiba còn không"},
         }))
@@ -97,11 +137,21 @@ class AgentTest(unittest.TestCase):
         self.assertIn("OBSERVE → REASON → ACT → OBSERVE", prompt)
         self.assertIn("khách chỉ chào hoặc hỏi chung", prompt)
         self.assertIn("không liệt kê sản phẩm khác", prompt)
-        self.assertIn("latest customer value authoritative", prompt)
+        self.assertNotIn("Always Handoff", prompt)
         self.assertIn("Quạt đứng Toshiba", prompt)
-        self.assertEqual(response.debug["loaded_skills"], self.agent.skills.ids)
+        self.assertEqual(response.debug["loaded_skills"], ["sales_consultation"])
         self.assertEqual(response.debug["orderSlots"]["commune"], "Tân Bình")
         self.assertEqual(get.call_args.kwargs["params"]["page_size"], 100)
+
+    @patch("app.agent.requests.get")
+    def test_active_checkout_loads_only_order_skill_without_inventory(self, get):
+        response = self.agent.process_chat(ChatRequest.model_validate({
+            "message": {"text": "phường Tân Bình, TP.HCM"},
+            "businessRules": {"activeOrderWorkflow": True},
+        }))
+
+        self.assertEqual(response.debug["loaded_skills"], ["order_policy"])
+        get.assert_not_called()
 
     @patch("app.agent.requests.get", return_value=Response())
     def test_code_does_not_override_agent_response(self, _get):

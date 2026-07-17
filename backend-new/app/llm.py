@@ -1,6 +1,6 @@
 import json
 import os
-from typing import Any, Optional, Type
+from typing import Any, Callable, Optional, Type
 
 from pydantic import BaseModel, ValidationError
 
@@ -31,6 +31,8 @@ class LLMClient:
         system_prompt: str,
         messages: list[dict[str, str]],
         response_schema: Type[BaseModel],
+        tools: list[dict[str, Any]] | None = None,
+        tool_executor: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     ) -> BaseModel:
         global last_execution_trace
         if self.provider == "fake":
@@ -53,8 +55,37 @@ class LLMClient:
         if not self.model.lower().startswith(("gpt-5", "o1", "o3", "o4")):
             kwargs["temperature"] = 0.0
 
-        raw = client.chat.completions.create(**kwargs).choices[0].message.content or ""
-        last_execution_trace = {"prompt": system_prompt, "messages": messages, "raw_output": raw}
+        if tools:
+            kwargs["tools"] = tools
+
+        message = client.chat.completions.create(**kwargs).choices[0].message
+        tool_results = []
+        if message.tool_calls and tool_executor:
+            formatted.append(message.model_dump(exclude_none=True))
+            for call in message.tool_calls:
+                try:
+                    input = json.loads(call.function.arguments)
+                except ValueError:
+                    input = {}
+                result = tool_executor(call.function.name, input)
+                tool_results.append({"name": call.function.name, "input": input, "output": result})
+                formatted.append({
+                    "role": "tool",
+                    "tool_call_id": call.id,
+                    "content": json.dumps(result, ensure_ascii=False),
+                })
+            final_kwargs = {**kwargs, "messages": formatted}
+            final_kwargs.pop("tools", None)
+            message = client.chat.completions.create(**final_kwargs).choices[0].message
+
+        raw = message.content or ""
+        last_execution_trace = {
+            "prompt": system_prompt,
+            "messages": messages,
+            "tools": tools or [],
+            "tool_results": tool_results,
+            "raw_output": raw,
+        }
         try:
             return response_schema.model_validate_json(_response_json(raw))
         except (ValidationError, ValueError) as exc:

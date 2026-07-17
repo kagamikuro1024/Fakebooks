@@ -21,9 +21,12 @@ class SkillRegistry:
     def ids(self) -> list[str]:
         return [skill.id for skill in self.skills]
 
-    def render(self) -> str:
+    def render(self, ids: list[str] | None = None) -> str:
+        selected = set(ids) if ids is not None else None
         return "\n\n".join(
-            f"--- SKILL: {skill.id} ---\n{skill.content}" for skill in self.skills
+            f"--- SKILL: {skill.id} ---\n{skill.content}"
+            for skill in self.skills
+            if selected is None or skill.id in selected
         )
 
     @staticmethod

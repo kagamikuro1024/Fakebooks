@@ -36,6 +36,7 @@ class BusinessRules(BaseModel):
     minConfidence: float = 0.65
     activeOrderWorkflow: bool = False
     activeOrderStatus: Optional[str] = None
+    activePosOrderId: Optional[str] = None
 
 
 class ChatRequest(BaseModel):

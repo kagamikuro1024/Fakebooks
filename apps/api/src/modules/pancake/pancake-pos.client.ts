@@ -159,3 +159,22 @@ export async function listPosOrders(options: { pageNumber?: number; pageSize?: n
   }), { timeout: 20000 });
   return response.data;
 }
+
+export async function getPosOrder(orderId: string) {
+  const { apiKey, shopId } = requirePosConfig();
+  const response = await axios.get(
+    posUrl(`/shops/${encodeURIComponent(shopId)}/orders/${encodeURIComponent(orderId)}`, apiKey),
+    { timeout: 20000 }
+  );
+  return response.data;
+}
+
+export async function cancelPosOrder(orderId: string) {
+  const { apiKey, shopId } = requirePosConfig();
+  const response = await axios.put(
+    posUrl(`/shops/${encodeURIComponent(shopId)}/orders/${encodeURIComponent(orderId)}`, apiKey),
+    { status: 6 },
+    { headers: { 'Content-Type': 'application/json' }, timeout: 30000 }
+  );
+  return response.data;
+}

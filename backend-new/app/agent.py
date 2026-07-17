@@ -1,7 +1,9 @@
 import hashlib
 import json
 import os
+import re
 import tempfile
+import unicodedata
 from pathlib import Path
 from threading import Lock
 from time import perf_counter
@@ -12,10 +14,18 @@ import requests
 from . import llm
 from .contracts import ChatRequest, ChatResponseData
 from .skills import SkillRegistry
+from .tools import SHIPPING_STATUS_TOOL, get_shipping_status
 
 
 _FACTS_LOCK = Lock()
 _FACT_FIELDS = ("name", "phone", "address")
+
+
+def _normalized(value: str) -> str:
+    return " ".join("".join(
+        char for char in unicodedata.normalize("NFD", value.lower())
+        if unicodedata.category(char) != "Mn"
+    ).replace("đ", "d").split())
 
 
 def _clean_fact(value: Any) -> str:
@@ -85,12 +95,18 @@ class Agent:
 
     def process_chat(self, request: ChatRequest) -> ChatResponseData:
         started = perf_counter()
-        inventory, inventory_error = self._inventory(request)
+        selected_skills = self._skill_ids(request)
+        selected_at = perf_counter()
+        needs_inventory = bool(set(selected_skills) & {
+            "sales_consultation", "small_talk", "price_negotiation", "image_handling",
+        })
+        inventory, inventory_error = self._inventory(request, needs_inventory)
+        inventory_at = perf_counter()
         facts_path = _facts_path(request)
         saved_user_facts = _read_facts(facts_path) or {}
         prompt = "\n\n".join((
             self.system_prompt,
-            "<skills>\n" + self.skills.render() + "\n</skills>",
+            "<skills>\n" + self.skills.render(selected_skills) + "\n</skills>",
             "<runtime_context>\n" + json.dumps({
                 "request": request.model_dump(),
                 "inventory": inventory,
@@ -107,7 +123,16 @@ class Agent:
         ]
         messages.append({"role": "user", "content": request.message.text})
 
-        response = self.llm.generate_chat_response(prompt, messages, ChatResponseData)
+        active_order_id = (request.businessRules.activePosOrderId or "").strip()
+        llm_started = perf_counter()
+        response = self.llm.generate_chat_response(
+            prompt,
+            messages,
+            ChatResponseData,
+            tools=[SHIPPING_STATUS_TOOL] if active_order_id else None,
+            tool_executor=lambda name, input: self._run_tool(name, input, active_order_id),
+        )
+        llm_at = perf_counter()
         reply_lower = response.reply.lower()
         if not response.retrievedProducts and "sản phẩm" in reply_lower and any(
             marker in reply_lower for marker in ("không có", "chưa có", "chưa hiển thị", "không tìm thấy")
@@ -124,16 +149,52 @@ class Agent:
             })
         _save_facts(facts_path, fact_updates)
         response.debug = {
-            "loaded_skills": self.skills.ids,
+            "loaded_skills": selected_skills,
             "inventory_count": len(inventory),
             "inventory_error": inventory_error,
             "orderSlots": response.orderSlots.model_dump() if response.orderSlots else None,
+            "timingsMs": {
+                "skillSelection": int((selected_at - started) * 1000),
+                "inventory": int((inventory_at - selected_at) * 1000),
+                "llm": int((llm_at - llm_started) * 1000),
+            },
+            "promptChars": len(prompt),
             "latencyMs": int((perf_counter() - started) * 1000),
         }
         return response
 
     @staticmethod
-    def _inventory(request: ChatRequest) -> tuple[list[dict[str, Any]], str | None]:
+    def _skill_ids(request: ChatRequest) -> list[str]:
+        text = _normalized(request.message.text)
+        rules = request.businessRules
+        if request.message.type == "image":
+            return ["image_handling"]
+        if rules.activeOrderWorkflow:
+            return ["order_policy"]
+        if re.search(r"\b(huy don|don .*?(dang o dau|toi dau|da gui|giao chua)|ma van don|bao gio giao|khi nao giao)\b", text):
+            return ["order_policy"]
+        if re.search(r"\b(loi|hong|giao sai|thieu hang|hoan tien|doi tra|khong hai long|te qua|giao cham)\b", text):
+            return ["complaint_handling"]
+        if re.search(r"\b(nhan vien|nguoi that|hotline|goi lai|tu van truc tiep)\b", text):
+            return ["handoff_policy"]
+        if re.search(r"\b(bot|giam them|fix gia|re hon|thuong luong)\b", text):
+            return ["price_negotiation"]
+        if re.search(r"\b(mua|dat|chot|xac nhan|giao ve)\b|\b0\d{8,10}\b", text):
+            return ["sales_consultation", "order_policy"]
+        if re.fullmatch(r"(xin )?chao( shop| em| anh| chi)?|hello|hi|hey|shop oi|em oi|alo shop|co ai khong", text):
+            return ["small_talk"]
+        return ["sales_consultation"]
+
+    @staticmethod
+    def _run_tool(name: str, input: dict[str, Any], active_order_id: str) -> dict[str, Any]:
+        if name != "get_shipping_status" or input.get("orderId") != active_order_id:
+            return {"ok": False, "error": "ORDER_NOT_IDENTIFIED"}
+        return get_shipping_status(input)
+
+    @staticmethod
+    def _inventory(request: ChatRequest, required: bool = True) -> tuple[list[dict[str, Any]], str | None]:
+        if not required:
+            return request.productContext, None
         api_key = os.getenv("PANCAKE_POS_API_KEY", "").strip()
         shop_id = os.getenv("PANCAKE_POS_SHOP_ID", "").strip()
         if not api_key or not shop_id:
@@ -164,7 +225,7 @@ class Agent:
             "name": str(product.get("name") or row.get("name") or ""),
             "price": price,
             "finalPrice": price,
-            "imageUrl": product.get("image"),
+            "imageUrl": product.get("image") or (row.get("images") or [None])[0],
             "status": "Còn hàng" if quantity > 0 else "Hết hàng",
             "quantity": quantity,
             "description": product.get("note_product") or "",

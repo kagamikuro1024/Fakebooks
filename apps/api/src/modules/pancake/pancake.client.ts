@@ -148,6 +148,29 @@ export async function replyInbox(pageId: string, conversationId: string, message
   return sendMessage(pageId, conversationId, token, { action: 'reply_inbox', message });
 }
 
+export async function replyInboxImage(pageId: string, conversationId: string, imageUrl: string, pageAccessToken: string): Promise<any> {
+  const source = new URL(imageUrl);
+  if (!['http:', 'https:'].includes(source.protocol)) throw new Error('URL ảnh sản phẩm không hợp lệ');
+  const image = await axios.get(imageUrl, {
+    responseType: 'arraybuffer',
+    timeout: 30000,
+    maxContentLength: 15 * 1024 * 1024,
+    headers: { Accept: 'image/*' },
+  });
+  const form = new FormData();
+  form.append('file', new Blob([image.data as any], {
+    type: String(image.headers['content-type'] || 'image/jpeg'),
+  }), source.pathname.split('/').pop() || 'product-image');
+  const upload = await axios.post(
+    `${PUBLIC_BASE}/pages/${pageId}/upload_contents?page_access_token=${encodeURIComponent(pageAccessToken)}`,
+    form,
+    { timeout: 30000 }
+  );
+  const contentId = String(upload.data?.id || '');
+  if (!contentId) throw new Error('Pancake không trả về content_id cho ảnh sản phẩm');
+  return sendMessage(pageId, conversationId, pageAccessToken, { action: 'reply_inbox', content_ids: [contentId] });
+}
+
 export async function getAvatarUrl(pageId: string, psid: string): Promise<string> {
   return `${ACCOUNT_BASE}/pages/${pageId}/avatar/${psid}`;
 }

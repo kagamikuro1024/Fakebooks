@@ -622,13 +622,13 @@ paths:
           required: true
           schema:
             type: string
-          description: ID of the conversation to get messages from
+          description: "ID of the conversation to get messages from. Obtain it from the `id` field of the [Get conversations API](https://developer.pancake.biz/#/paths/pages-page_id--conversations/get)."
         - name: page_id
           in: path
           required: true
           schema:
             type: string
-          description: ID of the page to retrieve data from
+          description: "ID of the page to retrieve data from. Obtain it from the `id` field of the [Get list pages API](https://developer.pancake.biz/#/paths/pages/get)."
       responses:
         '200':
           description: List of messages together with the full customer and conversation context.
@@ -881,52 +881,75 @@ paths:
                 properties:
                   success:
                     type: boolean
+                    description: Whether the request succeeded.
                   data:
                     type: object
+                    description: Time-series engagement data, ready to be plotted as a chart.
                     properties:
                       categories:
                         type: array
+                        description: "Date labels for the X axis, one per data point (format `D/M/YYYY`, ordered newest first)."
                         items:
                           type: string
-                        description: List of date labels (e.g., "26/8", formatted according to the selected date range and timezone)
+                        example: ["6/7/2026", "5/7/2026", "4/7/2026"]
                       series:
                         type: array
-                        description: Statistical data series corresponding to each category (date label), where each series represents a specific metric (e.g., inbox, comment, total).
+                        description: >
+                          One entry per metric. Each series' `data[]` array aligns index-by-index with `categories[]`
+                          (i.e. `data[i]` is the value on the date `categories[i]`). The metric is identified by `name`:
+
+                          - `inbox` — customer engagements via inbox messages
+
+                          - `comment` — customer engagements via comments
+
+                          - `total` — total engagements (inbox + comment)
+
+                          - `new_customer_replied` — new customers the page replied to
+
+                          - `customer_engagement_new_inbox` — customers who started a new inbox conversation
+
+                          - `order_count` — orders created
+
+                          - `old_order_count` — orders from returning (existing) customers
                         items:
                           type: object
                           properties:
                             name:
                               type: string
-                              description: Metric type (e.g., inbox, comment, total, new_customer_replied)
+                              description: Metric name (see the list above).
+                              example: inbox
                             data:
                               type: array
+                              description: Metric value for each category, in the same order as `categories`.
                               items:
                                 type: integer
-                  statistics:
+                              example: [1, 0, 0]
+                  users_engagements:
                     type: array
-                    description: Read more detail [Document](https://pke.gg/zlr63yl8)
+                    description: Per-staff engagement breakdown over the selected date range.
                     items:
                       type: object
                       properties:
-                        hour:
+                        user_id:
                           type: string
-                          format: date-time
-                          description: Statistics timestamp, aggregated by hour
-                        inbox:
+                          description: Pancake user UUID of the staff member.
+                          example: "00000000-0000-0000-0000-000000000000"
+                        name:
+                          type: string
+                          description: Display name of the staff member.
+                          example: "Neto Fullo"
+                        inbox_count:
                           type: integer
-                          description: Total number of customer engagements via inbox messages (including both new and existing customers). Each customer is counted once per day.
-                        comment:
+                          description: Number of inbox engagements handled by the staff member.
+                        order_count:
                           type: integer
-                          description: Total number of customer engagements via comment messages (including both new and existing customers). Each customer is counted once per day.
-                        total:
+                          description: Number of orders created by the staff member.
+                        old_order_count:
                           type: integer
-                          description: Total number of customer engagements via all message channels (inbox and comments combined). Each customer is counted once per day.
-                        new_customer:
+                          description: Number of orders from returning customers handled by the staff member.
+                        total_engagement:
                           type: integer
-                          description: Number of engagements with new customers (customers who have not previously interacted with the page), including both messages and comments.
-                        new_customer_from_inbox:
-                          type: integer
-                          description: Number of customers who initiated new inbox conversations. Customers are still counted even if they previously interacted via comments.
+                          description: Total engagements handled by the staff member.
 
   /pages/{page_id}/statistics/pages:
     get:

@@ -1,6 +1,6 @@
 ---
 id: order_policy
-description: Use when the customer wants to buy, place, confirm, cancel, or modify an order, or when they are in the active order/checkout workflow.
+description: Use when the customer wants to buy, place, confirm, cancel, modify, or check the shipping status of an order, or when they are in the active order/checkout workflow.
 scope: Order placement, shipping, checkout collection, and order changes.
 semantic_examples:
   - tôi muốn chốt mua cái này
@@ -9,7 +9,10 @@ semantic_examples:
   - số điện thoại nhận hàng là 0912345678
   - xác nhận đơn hàng nha shop
   - cho mình hủy đơn hàng vừa đặt nhé
-input_contract: "User wants to buy or confirm a purchase or provides order details."
+  - đơn của tôi đang ở đâu
+  - đơn đã gửi chưa
+  - mã vận đơn của tôi là gì
+input_contract: "User wants to buy, confirm, change, cancel, or check shipping status, or provides order details."
 output_contract: "ChatResponseData with order details/status updated, prompting for missing slots or final confirmation."
 priority: 2
 ---
@@ -37,3 +40,9 @@ This skill governs the collection and confirmation of order information.
    - Keep the summary short; avoid extra explanations.
    - Ask the customer to reply with "xác nhận" or "đúng" to finalize.
    - Do not set the order as fully confirmed until they explicitly agree.
+5. **Shipping Status Tool — `get_shipping_status`**:
+   - Use for "đơn đang ở đâu", "đơn đã gửi chưa", "bao giờ giao", "mã vận đơn là gì", and equivalent shipping-status questions. Do not use it for cancellation.
+   - Input: `{ "orderId": string }`. Copy `businessRules.activePosOrderId` exactly. If it is absent, do not call the tool; add `need help` and hand off.
+   - Output: `{ "ok": boolean, "orderId"?: string, "status"?: integer, "statusName"?: string, "partnerName"?: string, "partnerStatus"?: string, "trackingCode"?: string, "error"?: string }`.
+   - Call the tool before answering. When `ok=true`, use only non-empty output fields. When `ok=false`, add `need help` and hand off.
+   - Never infer or invent status, carrier, tracking code, location, or delivery estimate from chat history.
