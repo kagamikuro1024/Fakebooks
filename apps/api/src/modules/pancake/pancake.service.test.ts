@@ -7,6 +7,7 @@ import { replyInboxImage, updateConversationTag } from './pancake.client';
 import { buildHandoffNote, buildPosIntroResult, buildPosInventoryResult, canCancelPosOrder, pancakeConversationNeedsAssistance, shouldRejectNonSalesIntent, submitConfirmedPosOrder } from './pancake.service';
 import { exactCustomerAddress, extractVietnameseLocation, getMissingAddressParts, isFinalOrderConfirmation, mergeExplicitWardCorrection } from '../orders/order-workflow.service';
 import { validateShippingAddress } from '../orders/address.service';
+import { buildInput } from './pancake.routes';
 
 describe('Pancake POS sales replies', () => {
   afterEach(() => vi.restoreAllMocks());
@@ -114,6 +115,7 @@ describe('Pancake POS sales replies', () => {
 
   it('uses Pancake tags remotely and need assistance as the AI switch', async () => {
     expect(pancakeConversationNeedsAssistance([{ id: 1, text: 'need assistance' }], 'need help')).toBe(true);
+    expect(pancakeConversationNeedsAssistance([{ id: 9, text: 'Custom handoff' }], 'need help', '9')).toBe(true);
     expect(pancakeConversationNeedsAssistance([{ id: 2, text: 'mua' }, null], 'need help')).toBe(false);
 
     const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { success: true } });
@@ -123,6 +125,12 @@ describe('Pancake POS sales replies', () => {
       { action: 'add', tag_id: '2' },
       { action: 'remove', tag_id: '2' },
     ]);
+  });
+
+  it('allows an existing page warehouse to be cleared', () => {
+    const existing = { pageId: 'page-1', warehouseId: 'warehouse-1', enabled: true } as any;
+    expect(buildInput({}, existing).warehouseId).toBe('warehouse-1');
+    expect(buildInput({ warehouseId: null }, existing).warehouseId).toBeNull();
   });
 
   it('maps collected city, district and ward to Pancake POS shipping ids', async () => {

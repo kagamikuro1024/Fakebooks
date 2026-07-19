@@ -236,7 +236,7 @@ async function getPageByPageId(pageId: string): Promise<PancakePageConfigRow | n
   }
 }
 
-function buildInput(body: any, existing?: PancakePageConfigRow | null): PancakePageConfigInput {
+export function buildInput(body: any, existing?: PancakePageConfigRow | null): PancakePageConfigInput {
   const pageId = trimOptional(body.pageId);
   if (!pageId && !existing) {
     throw new Error('Page ID là bắt buộc.');
@@ -251,7 +251,9 @@ function buildInput(body: any, existing?: PancakePageConfigRow | null): PancakeP
     channelName: trimOptional(body.channelName) ?? existing?.channelName ?? (env.PANCAKE_CHANNEL_NAME || 'pancake'),
     productCode: trimOptional(body.productCode) ?? existing?.productCode ?? null,
     product: normalizeProduct(body.product) ?? existing?.product ?? null,
-    warehouseId: trimOptional(body.warehouseId) ?? existing?.warehouseId ?? null,
+    warehouseId: body.warehouseId === undefined
+      ? existing?.warehouseId ?? null
+      : trimOptional(body.warehouseId) ?? null,
     needAssistanceTagId: trimOptional(body.needAssistanceTagId) ?? existing?.needAssistanceTagId ?? null,
     needAssistanceTagName:
       trimOptional(body.needAssistanceTagName) ?? existing?.needAssistanceTagName ?? (env.PANCAKE_NEED_ASSISTANCE_TAG_NAME || 'need help'),

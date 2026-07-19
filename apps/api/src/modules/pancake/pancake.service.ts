@@ -301,10 +301,25 @@ function normalizeLabel(value: string): string {
 
 export function pancakeConversationNeedsAssistance(
   tags: Array<{ id?: string | number; text?: string; name?: string } | null> | undefined,
-  configuredName: string
+  configuredName: string,
+  configuredId?: string | number | null
 ): boolean {
   const names = new Set([configuredName, 'need help', 'need assistance'].map(normalizeLabel));
-  return (tags || []).some((tag) => tag != null && names.has(normalizeLabel(String(tag.text || tag.name || ''))));
+  const wantedId = String(configuredId ?? '').trim();
+  return (tags || []).some((tag) => tag != null && (
+    (wantedId && String(tag.id ?? '') === wantedId)
+    || names.has(normalizeLabel(String(tag.text || tag.name || '')))
+  ));
+}
+
+async function markNeedAssistanceTagPending(conversationId: string | undefined): Promise<void> {
+  if (!conversationId) return;
+  const current = await prisma.conversation.findUnique({ where: { id: conversationId }, select: { metadata: true } });
+  const metadata = (current?.metadata as Record<string, any> | null) || {};
+  await prisma.conversation.update({
+    where: { id: conversationId },
+    data: { metadata: { ...metadata, pancakeNeedAssistanceTagPending: true } },
+  });
 }
 
 async function resolveTagId(page: PancakePageConfig, pageAccessToken: string, name: string): Promise<string | number | null> {
@@ -385,6 +400,7 @@ export async function setPancakeConversationNeedAssistance(
   reason?: string | null
 ): Promise<boolean> {
   if (!conversation.externalId) return true;
+  if (enabled) await markNeedAssistanceTagPending(conversation.id);
 
   const page = await getConversationPage(conversation);
   if (!page) return false;
@@ -540,8 +556,15 @@ async function upsertPancakeConversation(page: PancakePageConfig, pancakeConv: P
   if (existing) {
     const metadata = (existing.metadata as Record<string, any> | null) || {};
     const remoteTagsAvailable = Array.isArray(pancakeConv.tags);
-    const needsAssistance = remoteTagsAvailable && pancakeConversationNeedsAssistance(pancakeConv.tags, page.needAssistanceTagName);
-    const resumedByPancake = remoteTagsAvailable && existing.status === 'HUMAN' && !needsAssistance;
+    const needsAssistance = remoteTagsAvailable && pancakeConversationNeedsAssistance(
+      pancakeConv.tags,
+      page.needAssistanceTagName,
+      page.needAssistanceTagId
+    );
+    const resumedByPancake = remoteTagsAvailable
+      && existing.status === 'HUMAN'
+      && !needsAssistance
+      && metadata.pancakeNeedAssistanceTagPending !== true;
     const remoteSalesTag = (pancakeConv.tags || []).some((tag) => normalizeLabel(String(tag?.text || tag?.name || '')) === 'chot')
       ? 'chot'
       : (pancakeConv.tags || []).some((tag) => normalizeLabel(String(tag?.text || tag?.name || '')) === 'mua')
@@ -562,6 +585,7 @@ async function upsertPancakeConversation(page: PancakePageConfig, pancakeConv: P
           pancakePageCustomerId: customer.page_customer_id || metadata.pancakePageCustomerId || null,
           pancakeProductCode: page.productCode || (page.product as any)?.productCode || null,
           pancakeWarehouseId: page.warehouseId || null,
+          ...(needsAssistance ? { pancakeNeedAssistanceTagPending: false } : {}),
           ...(remoteTagsAvailable ? { pancakeSalesTag: remoteSalesTag } : {}),
           ...(resumedByPancake ? { pancakeBotTurnStartedAt: new Date().toISOString() } : {}),
         },
@@ -570,7 +594,11 @@ async function upsertPancakeConversation(page: PancakePageConfig, pancakeConv: P
   }
 
   const nowIso = new Date().toISOString();
-  const needsAssistance = pancakeConversationNeedsAssistance(pancakeConv.tags, page.needAssistanceTagName);
+  const needsAssistance = pancakeConversationNeedsAssistance(
+    pancakeConv.tags,
+    page.needAssistanceTagName,
+    page.needAssistanceTagId
+  );
   return prisma.conversation.create({
     data: {
       externalId,

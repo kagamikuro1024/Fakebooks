@@ -223,7 +223,9 @@ conversationsRouter.post('/:id/handoff', async (req, res) => {
       },
     });
 
-    await setPancakeConversationNeedAssistance(updated, true, reason || 'MANUAL');
+    if (!(await setPancakeConversationNeedAssistance(updated, true, reason || 'MANUAL'))) {
+      return fail(res, 'PANCAKE_TAG_UPDATE_FAILED', 'Không thể bật tag need assistance trên Pancake.', 502);
+    }
 
     return ok(res, updated);
   } catch (error: any) {
