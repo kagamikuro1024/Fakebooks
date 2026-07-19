@@ -7,6 +7,12 @@ import { Spinner } from '../components/common/Spinner';
 
 type ProductMode = 'catalog' | 'inline';
 
+interface PosWarehouseDTO {
+  id: string;
+  name: string;
+  address?: string | null;
+}
+
 interface PancakePageConfigDTO {
   id: string;
   pageId: string;
@@ -15,6 +21,7 @@ interface PancakePageConfigDTO {
   channelName: string;
   productCode: string | null;
   product: Record<string, any> | null;
+  warehouseId: string | null;
   productInfo: {
     id: string;
     productCode: string;
@@ -38,6 +45,7 @@ interface PageFormState {
   pageAccessToken: string;
   productMode: ProductMode;
   productCode: string;
+  warehouseId: string;
   inlineProductCode: string;
   inlineProductName: string;
   inlinePrice: string;
@@ -58,6 +66,7 @@ const emptyForm: PageFormState = {
   pageAccessToken: '',
   productMode: 'catalog',
   productCode: '',
+  warehouseId: '',
   inlineProductCode: '',
   inlineProductName: '',
   inlinePrice: '',
@@ -91,6 +100,7 @@ function formFromPage(page: PancakePageConfigDTO): PageFormState {
     channelName: page.channelName || 'pancake',
     productMode: inline ? 'inline' : 'catalog',
     productCode: page.productCode || '',
+    warehouseId: page.warehouseId || '',
     inlineProductCode: String(inline?.productCode || inline?.product_code || ''),
     inlineProductName: String(inline?.name || inline?.product_name || ''),
     inlinePrice: inline?.price == null ? '' : String(inline.price),
@@ -130,8 +140,18 @@ export const PancakeConfigPage: React.FC = () => {
     },
   });
 
+  const warehousesQuery = useQuery({
+    queryKey: ['pancake-pos-warehouses'],
+    queryFn: async () => {
+      const response = await api.get('/pancake-pos/warehouses');
+      const result = response.data as ApiResponseEnvelope<{ data?: PosWarehouseDTO[] }>;
+      return result.success ? result.data?.data || [] : [];
+    },
+  });
+
   const pages = pagesQuery.data?.success ? pagesQuery.data.data?.pages || [] : [];
   const products = productsQuery.data?.success ? productsQuery.data.data?.products || [] : [];
+  const warehouses = warehousesQuery.data || [];
   const selectedProduct = useMemo(
     () => products.find((product) => product.productCode === form.productCode),
     [form.productCode, products]
@@ -146,6 +166,7 @@ export const PancakeConfigPage: React.FC = () => {
         channelName: form.channelName.trim() || 'pancake',
         productCode: form.productMode === 'catalog' ? form.productCode.trim() || null : null,
         product: null,
+        warehouseId: form.warehouseId.trim() || null,
         needAssistanceTagId: form.needAssistanceTagId.trim() || null,
         needAssistanceTagName: form.needAssistanceTagName.trim() || 'Need assistance',
       };
@@ -325,6 +346,25 @@ export const PancakeConfigPage: React.FC = () => {
             </div>
 
             <div>
+              <label className="block text-sm font-semibold mb-1">Kho Pancake POS của page</label>
+              <select
+                value={form.warehouseId}
+                onChange={(event) => updateField('warehouseId', event.target.value)}
+                className="w-full px-3 py-2 border border-fb-border rounded-md text-sm bg-white focus:outline-none focus:ring-2 focus:ring-fb-blue"
+              >
+                <option value="">Dùng kho của sản phẩm</option>
+                {warehouses.map((warehouse) => (
+                  <option key={warehouse.id} value={warehouse.id}>
+                    {warehouse.name}{warehouse.address ? ` — ${warehouse.address}` : ''}
+                  </option>
+                ))}
+              </select>
+              {warehousesQuery.isError && (
+                <div className="mt-1 text-xs text-red-600">Không tải được danh sách kho POS.</div>
+              )}
+            </div>
+
+            <div>
               <label className="block text-sm font-semibold mb-2">Sản phẩm của page</label>
               <div className="grid grid-cols-2 gap-2 mb-3">
                 <button
@@ -491,6 +531,7 @@ export const PancakeConfigPage: React.FC = () => {
                 <tbody>
                   {pages.map((page) => {
                     const productName = page.productInfo?.name || page.product?.name || page.product?.product_name || page.productCode || 'Chưa chọn';
+                    const warehouseName = warehouses.find((warehouse) => warehouse.id === page.warehouseId)?.name;
                     return (
                       <tr key={page.id} className="border-t border-fb-border hover:bg-fb-hover">
                         <td className="px-4 py-3">
@@ -500,6 +541,7 @@ export const PancakeConfigPage: React.FC = () => {
                         <td className="px-4 py-3">
                           <div className="font-medium">{productName}</div>
                           <div className="text-xs text-fb-text-muted">{page.product ? 'Nhập nhanh' : page.productCode || 'CRM'}</div>
+                          <div className="text-xs text-fb-text-muted">Kho: {warehouseName || (page.warehouseId ? page.warehouseId : 'Theo sản phẩm')}</div>
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex flex-wrap gap-1">

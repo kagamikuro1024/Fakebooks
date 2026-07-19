@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import prisma from '../../lib/prisma';
 import { env } from '../../config/env';
 import { AddressValidationResult, validateShippingAddress } from './address.service';
+import { inferPosGeoNames } from '../pancake/pancake-pos.client';
 
 const ACTIVE_ORDER_STATUSES = ['DRAFT', 'ADDRESS_NEEDS_FIX', 'AWAITING_FINAL_CONFIRMATION'];
 let orderDraftStorageAvailable: boolean | null = null;
@@ -260,6 +261,10 @@ function isBareOrderRejection(text: string): boolean {
   return BARE_ORDER_REJECTION_RE.test(normalize(text));
 }
 
+export function isFinalOrderConfirmation(text: string): boolean {
+  return /^(?:da\s+)?(?:ok(?:ay|e)?|yes|uh|dung(?: roi)?|duoc|dong y|chot|xac nhan|dat di|len don|chuan)(?:\s+(?:a|nha|nhe|shop|em))*[.!]*$/.test(normalize(text));
+}
+
 function buildProductChangeResult(
   draft: { id: string; status: string },
   reason: string
@@ -362,17 +367,6 @@ export function mergeExplicitWardCorrection(address: string | null, text: string
   };
 }
 
-function withAddressParts(validation: AddressValidationResult, slots: AiOrderSlots | null): AddressValidationResult {
-  return {
-    ...validation,
-    addressParts: {
-      province: normalizeSlotString(slots?.province),
-      district: normalizeSlotString(slots?.district),
-      commune: normalizeSlotString(slots?.commune),
-    },
-  };
-}
-
 function normalizeSlotPhone(value: unknown): string | null {
   const phone = normalizeSlotString(value);
   return phone ? phone.replace(/[\s.-]/g, '') : null;
@@ -463,6 +457,15 @@ export function getMissingAddressParts(value: string | null, parts: AddressParts
     ...(!normalizeSlotString(parts.commune) ? ['phường/xã'] : []),
     ...(!normalizeSlotString(parts.province) ? ['tỉnh/thành phố'] : []),
   ];
+}
+
+export function exactCustomerAddress(text: string, parts: AddressParts): string | null {
+  const value = text.trim();
+  return parts.commune && parts.province
+    && /^(?:(?:nha|so)\s+)?\d{1,5}[a-z]?(?:[/.]\d+[a-z]?)?\s+/i.test(normalize(value))
+    && hasStreetAddress(value)
+    ? value
+    : null;
 }
 
 function isIncompleteAddress(value: string | null, parts: AddressParts): boolean {
@@ -652,7 +655,7 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
       });
     }
 
-    if (slots?.confirmation === 'confirm') {
+    if (slots?.confirmation === 'confirm' || isFinalOrderConfirmation(input.text)) {
       const missingAddressParts = getMissingAddressParts(
         activeDraft.rawAddress,
         activeDraft.addressValidation?.addressParts || {},
@@ -739,12 +742,15 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
       : [];
 
   const phone = normalizeSlotPhone(slots?.phone) || draft.phone;
-  const slotAddress = normalizeSlotString(slots?.address);
-  const addressParts: AddressParts = {
+  let addressParts: AddressParts = {
     province: normalizeSlotString(slots?.province),
     district: normalizeSlotString(slots?.district),
     commune: normalizeSlotString(slots?.commune),
   };
+  if (!addressParts.commune && addressParts.province && hasStreetAddress(input.text)) {
+    addressParts = await inferPosGeoNames(input.text, addressParts);
+  }
+  const slotAddress = exactCustomerAddress(input.text, addressParts) || normalizeSlotString(slots?.address);
   const draftAddress = draft.rawAddress;
   const rawAddress = draft.status === 'ADDRESS_NEEDS_FIX' && hasStreetAddress(draftAddress) && !hasStreetAddress(slotAddress)
     ? [draftAddress, slotAddress, addressParts.commune, addressParts.province].filter(Boolean).join(', ')
@@ -753,7 +759,7 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
   let validation = draft.addressValidation as AddressValidationResult | null;
 
   if (rawAddress && rawAddress !== draft.rawAddress && !isIncompleteAddress(rawAddress, addressParts)) {
-    validation = withAddressParts(await validateShippingAddress(rawAddress), slots);
+    validation = await validateShippingAddress(rawAddress, addressParts);
   } else if (rawAddress && isIncompleteAddress(rawAddress, addressParts)) {
     validation = null;
   }
@@ -838,33 +844,10 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
   }
 
   if (!validation) {
-    validation = withAddressParts(await validateShippingAddress(rawAddress), slots);
+    validation = await validateShippingAddress(rawAddress, addressParts);
   }
 
   if (validation.status === 'INVALID') {
-    if (!isIncompleteAddress(rawAddress, addressParts)) {
-      const updated = await saveDraft(draft, {
-        status: 'AWAITING_FINAL_CONFIRMATION',
-        customerName: input.conversation.customerName,
-        phone,
-        rawAddress,
-        normalizedAddress: null,
-        addressValidation: validation,
-        items,
-        totalAmount: totalAmount(items),
-      });
-      return {
-        reply: buildConfirmationReply(input.conversation.customerName, items, phone, rawAddress, validation),
-        confidence: 0.9,
-        handoff: false,
-        handoffReason: null,
-        tags: ['Chờ xác nhận đơn', 'Cần khách kiểm tra địa chỉ', 'chot'],
-        products: productsFromItems(items),
-        draft: { id: updated.id, status: updated.status },
-        debug: { orderWorkflow: 'address_unverified_awaiting_confirmation', orderDraftId: updated.id, addressValidation: validation },
-      };
-    }
-
     const updated = await saveDraft(draft, {
       status: 'ADDRESS_NEEDS_FIX',
       customerName: input.conversation.customerName,
@@ -875,7 +858,7 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
       totalAmount: totalAmount(items),
     });
     return {
-      reply: `Dạ em chưa kiểm tra được địa chỉ này: ${rawAddress}\n\nMình gửi lại giúp em địa chỉ cũ đầy đủ có số nhà, đường, phường/xã, quận/huyện và tỉnh/thành phố nha.`,
+      reply: `Dạ em chưa tìm thấy phường/xã khách gửi trong danh mục địa chỉ của ${addressParts.province || 'tỉnh/thành phố này'} ạ. Mình kiểm tra và gửi lại đúng tên phường/xã giúp em nhé.`,
       confidence: 0.9,
       handoff: false,
       handoffReason: null,
@@ -925,7 +908,7 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
     confidence: 0.94,
     handoff: false,
     handoffReason: null,
-    tags: ['Chờ xác nhận đơn', 'chot'],
+    tags: ['Chờ xác nhận đơn', 'mua'],
     products: productsFromItems(items),
     draft: { id: updated.id, status: updated.status },
     debug: { orderWorkflow: 'awaiting_final_confirmation', orderDraftId: updated.id, addressValidation: validation },

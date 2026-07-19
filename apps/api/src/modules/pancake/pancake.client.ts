@@ -42,6 +42,7 @@ export interface PancakeConversation {
   };
   snippet?: string;
   updated_at?: string;
+  tags?: Array<PancakeTag | null>;
 }
 
 export interface PancakeTag {
@@ -109,6 +110,9 @@ export async function updateConversationTag(
     { action, tag_id: String(tagId) },
     { headers: { 'Content-Type': 'application/json' }, timeout: 20000 }
   );
+  if (response.data?.success === false) {
+    throw new Error(response.data?.message || `Pancake could not ${action} tag ${tagId}`);
+  }
   return response.data;
 }
 

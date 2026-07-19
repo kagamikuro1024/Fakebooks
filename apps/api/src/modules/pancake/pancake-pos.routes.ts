@@ -1,8 +1,17 @@
 import { Router } from 'express';
 import { fail, ok } from '../../lib/response';
-import { createPosOrder, listPosInventory, listPosOrders, PosOrderInput } from './pancake-pos.client';
+import { createPosOrder, listPosInventory, listPosOrders, listPosWarehouses, PosOrderInput } from './pancake-pos.client';
 
 export const pancakePosRouter = Router();
+
+pancakePosRouter.get('/warehouses', async (_req, res) => {
+  try {
+    return ok(res, await listPosWarehouses());
+  } catch (error: any) {
+    console.error('❌ Lỗi khi lấy kho Pancake POS:', error.message);
+    return fail(res, 'GET_PANCAKE_POS_WAREHOUSES_FAILED', error.message || 'Không lấy được danh sách kho.');
+  }
+});
 
 pancakePosRouter.get('/inventory', async (req, res) => {
   try {

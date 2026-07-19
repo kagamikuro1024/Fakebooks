@@ -2,10 +2,11 @@ import axios from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import prisma, { getPrismaClient } from '../../lib/prisma';
 import { confirmExpiredOrderDraft } from '../orders/order-workflow.service';
-import { resolvePosGeoIds } from './pancake-pos.client';
-import { replyInboxImage } from './pancake.client';
-import { buildHandoffNote, buildPosIntroResult, buildPosInventoryResult, canCancelPosOrder, shouldRejectNonSalesIntent, submitConfirmedPosOrder } from './pancake.service';
-import { extractVietnameseLocation, getMissingAddressParts, mergeExplicitWardCorrection } from '../orders/order-workflow.service';
+import { formatPosShippingAddress, inferPosGeoNames, resolvePosGeoIds } from './pancake-pos.client';
+import { replyInboxImage, updateConversationTag } from './pancake.client';
+import { buildHandoffNote, buildPosIntroResult, buildPosInventoryResult, canCancelPosOrder, pancakeConversationNeedsAssistance, shouldRejectNonSalesIntent, submitConfirmedPosOrder } from './pancake.service';
+import { exactCustomerAddress, extractVietnameseLocation, getMissingAddressParts, isFinalOrderConfirmation, mergeExplicitWardCorrection } from '../orders/order-workflow.service';
+import { validateShippingAddress } from '../orders/address.service';
 
 describe('Pancake POS sales replies', () => {
   afterEach(() => vi.restoreAllMocks());
@@ -111,6 +112,19 @@ describe('Pancake POS sales replies', () => {
     expect(note).not.toContain('Mình thích hãng nào');
   });
 
+  it('uses Pancake tags remotely and need assistance as the AI switch', async () => {
+    expect(pancakeConversationNeedsAssistance([{ id: 1, text: 'need assistance' }], 'need help')).toBe(true);
+    expect(pancakeConversationNeedsAssistance([{ id: 2, text: 'mua' }, null], 'need help')).toBe(false);
+
+    const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { success: true } });
+    await updateConversationTag('page-1', 'conversation-1', 'token', 2, 'add');
+    await updateConversationTag('page-1', 'conversation-1', 'token', 2, 'remove');
+    expect(post.mock.calls.map((call) => call[1])).toEqual([
+      { action: 'add', tag_id: '2' },
+      { action: 'remove', tag_id: '2' },
+    ]);
+  });
+
   it('maps collected city, district and ward to Pancake POS shipping ids', async () => {
     vi.spyOn(axios, 'get')
       .mockResolvedValueOnce({ data: { data: [{ id: '701', name: 'Hồ Chí Minh' }] } })
@@ -140,6 +154,48 @@ describe('Pancake POS sales replies', () => {
     });
   });
 
+  it('keeps customer address text and matches an unaccented compact commune through POS geography', async () => {
+    vi.spyOn(axios, 'get')
+      .mockResolvedValueOnce({ data: { data: [
+        { id: '101', name: 'Hà Nội' },
+        { id: '84_VN101', name: 'Hà Nội', is_new: true },
+      ] } })
+      .mockResolvedValueOnce({ data: { data: [] } })
+      .mockResolvedValueOnce({ data: { data: [
+        { id: 'ward-1', name: 'Phường Nguyễn Trãi', district_id: 'district-1' },
+        { id: 'ward-2', name: 'Xã Nguyễn Trãi', district_id: 'district-2', new_id: '84_VN10154' },
+      ] } });
+
+    const raw = 'Nha 13b Ngo149 CuLoc Nguyen Trai Hanoi';
+    await expect(validateShippingAddress(raw, { province: 'Hanoi', commune: 'Xã NguyenTrai' })).resolves.toMatchObject({
+      status: 'VALID',
+      provider: 'pancake_pos_geo',
+      rawAddress: raw,
+      formattedAddress: 'Nha 13b Ngo149 CuLoc, NguyenTrai, Hanoi',
+      geoIds: { province_id: '84_VN101', commune_id: '84_VN10154', country_code: '84' },
+    });
+  });
+
+  it('infers an omitted commune from the scoped POS list without changing the street', async () => {
+    vi.spyOn(axios, 'get')
+      .mockResolvedValueOnce({ data: { data: [
+        { id: '101', name: 'Hà Nội' },
+        { id: '84_VN101', name: 'Hà Nội', is_new: true },
+      ] } })
+      .mockResolvedValueOnce({ data: { data: [] } })
+      .mockResolvedValueOnce({ data: { data: [
+        { id: 'ward-1', name: 'Phường Nguyễn Trãi' },
+        { id: 'ward-2', name: 'Xã Nguyễn Trãi', new_id: '84_VN10154' },
+        { id: 'ward-3', name: 'Phường Cù Chính Lan' },
+      ] } });
+
+    const raw = 'Nha 13b ngo 149 culoc nguyen trai ha noi';
+    const parts = await inferPosGeoNames(raw, { province: 'ha noi' });
+    expect(parts.commune).toBe('Xã Nguyễn Trãi');
+    expect(exactCustomerAddress(raw, parts)).toBe(raw);
+    expect(formatPosShippingAddress(raw, parts)).toBe('Nha 13b ngo 149 culoc, Nguyễn Trãi, Hà Nội');
+  });
+
   it('merges an explicit ward correction without preserving the stale ward', () => {
     expect(extractVietnameseLocation(
       '38 nui thanh phuong 13 quan tan binh, 38 Núi Thành, P. Thanh Phương, Q. Tân Bình, TP.HCM',
@@ -166,6 +222,18 @@ describe('Pancake POS sales replies', () => {
     })).toEqual([]);
   });
 
+  it('preserves an address-only customer correction verbatim', () => {
+    expect(exactCustomerAddress('600 ts phường tân bình tphcm', {
+      commune: 'phường Tân Bình',
+      province: 'TP.HCM',
+    })).toBe('600 ts phường tân bình tphcm');
+  });
+
+  it('accepts natural concise confirmation without accepting a correction', () => {
+    expect(['ok', 'dạ okay nha', 'đúng rồi', 'chốt', 'lên đơn'].every(isFinalOrderConfirmation)).toBe(true);
+    expect(isFinalOrderConfirmation('ok nhưng sửa địa chỉ')).toBe(false);
+  });
+
   it('submits a confirmed Public API order to Pancake POS', async () => {
     vi.spyOn(prisma.conversation, 'findUnique').mockResolvedValue({
       metadata: { pancakePosOrderId: 'POS-OLD', pancakePosOrderDraftId: 'draft-old' },
@@ -174,7 +242,7 @@ describe('Pancake POS sales replies', () => {
     vi.spyOn(axios, 'post').mockResolvedValue({ data: { data: { id: 'POS-123' } } });
 
     const result = await submitConfirmedPosOrder(
-      { pageId: 'page-1' },
+      { pageId: 'page-1', warehouseId: 'page-warehouse' },
       { id: 'conversation-1', externalId: null, customerName: 'Nguyễn Phan Tuấn Anh' },
       {
         reply: 'Đã xác nhận đơn.', confidence: 1, handoff: false, handoffReason: null, tags: [],
@@ -182,12 +250,16 @@ describe('Pancake POS sales replies', () => {
           quantity: 1,
           posVariationId: 'variation-1',
           posProductId: 'product-1',
-          posWarehouseId: 'warehouse-1',
+          posWarehouseId: 'product-warehouse',
         }],
         debug: {
           orderDraftId: 'draft-new',
           phone: '0877189925',
           address: '38 Núi Thành, phường 13, quận Tân Bình, TP. Hồ Chí Minh',
+          addressValidation: {
+            addressParts: { commune: 'Phường 13', district: 'Quận Tân Bình', province: 'TP. Hồ Chí Minh' },
+            geoIds: { province_id: '701', district_id: '70127', commune_id: '7012727', country_code: '84' },
+          },
         },
       } as any,
     );
@@ -195,7 +267,11 @@ describe('Pancake POS sales replies', () => {
     expect(axios.post).toHaveBeenCalledOnce();
     expect(axios.post).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ custom_id: 'pancake-draft-new' }),
+      expect.objectContaining({
+        custom_id: 'pancake-draft-new',
+        warehouse_id: 'page-warehouse',
+        shipping_address: expect.objectContaining({ address: '38 Núi Thành', full_address: '38 Núi Thành' }),
+      }),
       expect.any(Object),
     );
     expect(update).toHaveBeenCalledWith(expect.objectContaining({

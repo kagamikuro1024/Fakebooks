@@ -17,6 +17,7 @@ interface PancakePageConfigRow {
   channelName: string;
   productCode: string | null;
   product: Record<string, any> | null;
+  warehouseId: string | null;
   needAssistanceTagId: string | null;
   needAssistanceTagName: string | null;
   createdAt: Date;
@@ -32,6 +33,7 @@ interface PancakePageConfigInput {
   channelName: string;
   productCode: string | null;
   product: Record<string, any> | null;
+  warehouseId: string | null;
   needAssistanceTagId: string | null;
   needAssistanceTagName: string | null;
 }
@@ -91,6 +93,7 @@ export async function ensurePancakePageConfigsTable(): Promise<void> {
       "channel_name" TEXT NOT NULL DEFAULT 'pancake',
       "product_code" TEXT,
       "product" JSONB,
+      "warehouse_id" TEXT,
       "need_assistance_tag_id" TEXT,
       "need_assistance_tag_name" TEXT,
       "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -114,6 +117,7 @@ function pageDto(page: PancakePageConfigRow, productByCode: Map<string, any>) {
     channelName: page.channelName,
     productCode: page.productCode,
     product: page.product,
+    warehouseId: page.warehouseId,
     productInfo: product
       ? {
           id: product.id,
@@ -145,6 +149,7 @@ async function listPageDtos() {
         "channel_name" AS "channelName",
         "product_code" AS "productCode",
         "product",
+        "warehouse_id" AS "warehouseId",
         "need_assistance_tag_id" AS "needAssistanceTagId",
         "need_assistance_tag_name" AS "needAssistanceTagName",
         "created_at" AS "createdAt",
@@ -182,6 +187,7 @@ async function getPageById(id: string): Promise<PancakePageConfigRow | null> {
         "channel_name" AS "channelName",
         "product_code" AS "productCode",
         "product",
+        "warehouse_id" AS "warehouseId",
         "need_assistance_tag_id" AS "needAssistanceTagId",
         "need_assistance_tag_name" AS "needAssistanceTagName",
         "created_at" AS "createdAt",
@@ -212,6 +218,7 @@ async function getPageByPageId(pageId: string): Promise<PancakePageConfigRow | n
         "channel_name" AS "channelName",
         "product_code" AS "productCode",
         "product",
+        "warehouse_id" AS "warehouseId",
         "need_assistance_tag_id" AS "needAssistanceTagId",
         "need_assistance_tag_name" AS "needAssistanceTagName",
         "created_at" AS "createdAt",
@@ -244,6 +251,7 @@ function buildInput(body: any, existing?: PancakePageConfigRow | null): PancakeP
     channelName: trimOptional(body.channelName) ?? existing?.channelName ?? (env.PANCAKE_CHANNEL_NAME || 'pancake'),
     productCode: trimOptional(body.productCode) ?? existing?.productCode ?? null,
     product: normalizeProduct(body.product) ?? existing?.product ?? null,
+    warehouseId: trimOptional(body.warehouseId) ?? existing?.warehouseId ?? null,
     needAssistanceTagId: trimOptional(body.needAssistanceTagId) ?? existing?.needAssistanceTagId ?? null,
     needAssistanceTagName:
       trimOptional(body.needAssistanceTagName) ?? existing?.needAssistanceTagName ?? (env.PANCAKE_NEED_ASSISTANCE_TAG_NAME || 'need help'),
@@ -262,6 +270,7 @@ async function insertPage(input: PancakePageConfigInput) {
       "channel_name",
       "product_code",
       "product",
+      "warehouse_id",
       "need_assistance_tag_id",
       "need_assistance_tag_name",
       "updated_at"
@@ -276,6 +285,7 @@ async function insertPage(input: PancakePageConfigInput) {
       ${input.channelName},
       ${input.productCode},
       CAST(${productJson(input.product)} AS jsonb),
+      ${input.warehouseId},
       ${input.needAssistanceTagId},
       ${input.needAssistanceTagName},
       CURRENT_TIMESTAMP
@@ -295,6 +305,7 @@ async function updatePage(id: string, input: PancakePageConfigInput) {
       "channel_name" = ${input.channelName},
       "product_code" = ${input.productCode},
       "product" = CAST(${productJson(input.product)} AS jsonb),
+      "warehouse_id" = ${input.warehouseId},
       "need_assistance_tag_id" = ${input.needAssistanceTagId},
       "need_assistance_tag_name" = ${input.needAssistanceTagName},
       "updated_at" = CURRENT_TIMESTAMP

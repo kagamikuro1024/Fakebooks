@@ -16,7 +16,7 @@ import {
   PancakeInboundMessage,
   PancakeConversation,
 } from './pancake.client';
-import { cancelPosOrder, createPosOrder, getPosOrder, listPosInventory, resolvePosGeoIds } from './pancake-pos.client';
+import { cancelPosOrder, createPosOrder, getPosOrder, listPosInventory, posStreetAddress, resolvePosGeoIds } from './pancake-pos.client';
 import { confirmExpiredOrderDraft, findExpiredOrderDrafts, getActiveOrderWorkflowState, maybeHandleOrderWorkflow, OrderWorkflowResult } from '../orders/order-workflow.service';
 
 const POLL_INTERVAL_MS = Math.max(250, env.PANCAKE_POLL_INTERVAL_MS);
@@ -36,6 +36,7 @@ interface PancakePageConfig {
   channelName: string;
   productCode: string;
   product: Partial<ProductDTO> | null;
+  warehouseId: string;
   needAssistanceTagId: string;
   needAssistanceTagName: string;
 }
@@ -72,6 +73,7 @@ function normalizePageConfig(raw: any): PancakePageConfig | null {
     channelName: String(raw?.channelName || raw?.channel_name || env.PANCAKE_CHANNEL_NAME || 'pancake').trim(),
     productCode: String(raw?.productCode || raw?.product_code || '').trim(),
     product: raw?.product && typeof raw.product === 'object' ? raw.product : null,
+    warehouseId: String(raw?.warehouseId || raw?.warehouse_id || '').trim(),
     needAssistanceTagId: String(raw?.needAssistanceTagId || raw?.need_assistance_tag_id || env.PANCAKE_NEED_ASSISTANCE_TAG_ID || '').trim(),
     needAssistanceTagName: String(raw?.needAssistanceTagName || raw?.need_assistance_tag_name || env.PANCAKE_NEED_ASSISTANCE_TAG_NAME || 'need help').trim(),
   };
@@ -90,6 +92,7 @@ function buildPageConfigs(): PancakePageConfig[] {
     channelName: env.PANCAKE_CHANNEL_NAME,
     productCode: env.PANCAKE_PRODUCT_CODE,
     product: parseJsonEnv<Record<string, any> | null>(env.PANCAKE_PRODUCT_JSON, null),
+    warehouseId: '',
     needAssistanceTagId: env.PANCAKE_NEED_ASSISTANCE_TAG_ID,
     needAssistanceTagName: env.PANCAKE_NEED_ASSISTANCE_TAG_NAME,
   });
@@ -110,6 +113,7 @@ async function getPageConfigs(): Promise<PancakePageConfig[]> {
         channelName: string;
         productCode: string | null;
         product: Record<string, any> | null;
+        warehouseId: string | null;
         needAssistanceTagId: string | null;
         needAssistanceTagName: string | null;
       }[]
@@ -122,6 +126,7 @@ async function getPageConfigs(): Promise<PancakePageConfig[]> {
         "channel_name" AS "channelName",
         "product_code" AS "productCode",
         "product",
+        "warehouse_id" AS "warehouseId",
         "need_assistance_tag_id" AS "needAssistanceTagId",
         "need_assistance_tag_name" AS "needAssistanceTagName"
       FROM "pancake_page_configs"
@@ -138,6 +143,7 @@ async function getPageConfigs(): Promise<PancakePageConfig[]> {
           channelName: row.channelName,
           productCode: row.productCode,
           product: row.product,
+          warehouseId: row.warehouseId,
           needAssistanceTagId: row.needAssistanceTagId,
           needAssistanceTagName: row.needAssistanceTagName,
         })
@@ -293,17 +299,25 @@ function normalizeLabel(value: string): string {
     .trim();
 }
 
+export function pancakeConversationNeedsAssistance(
+  tags: Array<{ id?: string | number; text?: string; name?: string } | null> | undefined,
+  configuredName: string
+): boolean {
+  const names = new Set([configuredName, 'need help', 'need assistance'].map(normalizeLabel));
+  return (tags || []).some((tag) => tag != null && names.has(normalizeLabel(String(tag.text || tag.name || ''))));
+}
+
 async function resolveTagId(page: PancakePageConfig, pageAccessToken: string, name: string): Promise<string | number | null> {
   const key = `${page.pageId}:${normalizeLabel(name)}`;
   const cached = cachedTagIds.get(key);
-  if (cached) return cached;
+  if (cached != null) return cached;
 
   const tags = await listTags(page.pageId, pageAccessToken);
   for (const tag of tags) {
     const label = String(tag.text || tag.name || '');
     if (label) cachedTagIds.set(`${page.pageId}:${normalizeLabel(label)}`, tag.id);
   }
-  return cachedTagIds.get(key) || null;
+  return cachedTagIds.get(key) ?? null;
 }
 
 async function syncPancakeSalesTag(
@@ -323,13 +337,13 @@ async function syncPancakeSalesTag(
 
   try {
     const desiredId = await resolveTagId(page, pageAccessToken, desired);
-    if (!desiredId) {
+    if (desiredId == null) {
       console.warn(`[Pancake] Tag "${desired}" not found on page ${page.pageId}.`);
       return;
     }
     if (desired === 'chot') {
       const muaId = await resolveTagId(page, pageAccessToken, 'mua');
-      if (muaId) await updateConversationTag(page.pageId, conversation.externalId, pageAccessToken, muaId, 'remove');
+      if (muaId != null) await updateConversationTag(page.pageId, conversation.externalId, pageAccessToken, muaId, 'remove');
     }
     await updateConversationTag(page.pageId, conversation.externalId, pageAccessToken, desiredId, 'add');
     await prisma.conversation.update({
@@ -344,19 +358,14 @@ async function syncPancakeSalesTag(
 async function resolveNeedAssistanceTagId(page: PancakePageConfig, pageAccessToken: string): Promise<string | number | null> {
   if (page.needAssistanceTagId) return page.needAssistanceTagId;
   const cached = cachedNeedAssistanceTagIds.get(page.pageId);
-  if (cached) return cached;
+  if (cached != null) return cached;
 
   try {
-    const needHelp = await resolveTagId(page, pageAccessToken, 'need help');
-    if (needHelp) {
-      cachedNeedAssistanceTagIds.set(page.pageId, needHelp);
-      return needHelp;
-    }
-    const desired = normalizeLabel(page.needAssistanceTagName || 'need help');
     const tags = await listTags(page.pageId, pageAccessToken);
+    const names = new Set([page.needAssistanceTagName, 'need help', 'need assistance'].map(normalizeLabel));
     const match = tags.find((tag) => {
       const label = String(tag.text || tag.name || '');
-      return label && normalizeLabel(label) === desired;
+      return label && names.has(normalizeLabel(label));
     });
     if (!match) {
       console.warn(`[Pancake] Need-assistance tag not found on page ${page.pageId}: "${page.needAssistanceTagName}".`);
@@ -370,32 +379,38 @@ async function resolveNeedAssistanceTagId(page: PancakePageConfig, pageAccessTok
   }
 }
 
-export async function tagPancakeConversationNeedAssistance(
+export async function setPancakeConversationNeedAssistance(
   conversation: { id?: string; externalId: string | null; customerName?: string | null; metadata?: any },
+  enabled: boolean,
   reason?: string | null
-): Promise<void> {
-  if (!conversation.externalId) return;
+): Promise<boolean> {
+  if (!conversation.externalId) return true;
 
   const page = await getConversationPage(conversation);
-  if (!page) return;
+  if (!page) return false;
 
   const token = await getPageAccessToken(page);
-  if (!token) return;
+  if (!token) return false;
 
   const tagId = await resolveNeedAssistanceTagId(page, token);
-  if (tagId) {
+  if (tagId != null) {
     try {
-      await updateConversationTag(page.pageId, conversation.externalId, token, tagId, 'add');
-      console.log(`[Pancake] Tagged ${conversation.externalId} on page ${page.pageId} as need assistance${reason ? ` (${reason})` : ''}.`);
+      await updateConversationTag(page.pageId, conversation.externalId, token, tagId, enabled ? 'add' : 'remove');
+      console.log(`[Pancake] ${enabled ? 'Enabled' : 'Disabled'} need assistance for ${conversation.externalId} on page ${page.pageId}${reason ? ` (${reason})` : ''}.`);
     } catch (err: any) {
-      console.error(`[Pancake] Failed to tag ${conversation.externalId}:`, err.message);
+      console.error(`[Pancake] Failed to update need assistance for ${conversation.externalId}:`, err.message);
+      return false;
     }
+  } else {
+    return false;
   }
+
+  if (!enabled) return true;
 
   const metadata = (conversation.metadata as Record<string, any> | null) || {};
   const pageCustomerId = String(metadata.pancakePageCustomerId || '').trim();
   const turnStartedAt = String(metadata.pancakeBotTurnStartedAt || '').trim();
-  if (!conversation.id || !pageCustomerId || !turnStartedAt) return;
+  if (!conversation.id || !pageCustomerId || !turnStartedAt) return true;
 
   try {
     const messages = await prisma.message.findMany({
@@ -416,6 +431,7 @@ export async function tagPancakeConversationNeedAssistance(
   } catch (err: any) {
     console.error(`[Pancake] Failed to add handoff note for ${conversation.externalId}:`, err.message);
   }
+  return true;
 }
 
 function stripHtml(html: string): string {
@@ -522,30 +538,46 @@ async function upsertPancakeConversation(page: PancakePageConfig, pancakeConv: P
   });
 
   if (existing) {
+    const metadata = (existing.metadata as Record<string, any> | null) || {};
+    const remoteTagsAvailable = Array.isArray(pancakeConv.tags);
+    const needsAssistance = remoteTagsAvailable && pancakeConversationNeedsAssistance(pancakeConv.tags, page.needAssistanceTagName);
+    const resumedByPancake = remoteTagsAvailable && existing.status === 'HUMAN' && !needsAssistance;
+    const remoteSalesTag = (pancakeConv.tags || []).some((tag) => normalizeLabel(String(tag?.text || tag?.name || '')) === 'chot')
+      ? 'chot'
+      : (pancakeConv.tags || []).some((tag) => normalizeLabel(String(tag?.text || tag?.name || '')) === 'mua')
+        ? 'mua'
+        : null;
     return prisma.conversation.update({
       where: { id: existing.id },
       data: {
         fakeUserId: customer.id || existing.fakeUserId,
         customerName: customer.name || existing.customerName,
+        status: needsAssistance ? 'HUMAN' : resumedByPancake ? 'BOT' : existing.status,
+        handoffReason: needsAssistance ? existing.handoffReason || 'PANCAKE_TAG' : resumedByPancake ? null : existing.handoffReason,
         metadata: {
-          ...(existing.metadata as Record<string, any>),
+          ...metadata,
           pancakePageId: page.pageId,
           pancakeChannelName: page.channelName,
           pancakeConversationId: externalId,
-          pancakePageCustomerId: customer.page_customer_id || (existing.metadata as any)?.pancakePageCustomerId || null,
+          pancakePageCustomerId: customer.page_customer_id || metadata.pancakePageCustomerId || null,
           pancakeProductCode: page.productCode || (page.product as any)?.productCode || null,
+          pancakeWarehouseId: page.warehouseId || null,
+          ...(remoteTagsAvailable ? { pancakeSalesTag: remoteSalesTag } : {}),
+          ...(resumedByPancake ? { pancakeBotTurnStartedAt: new Date().toISOString() } : {}),
         },
       },
     });
   }
 
   const nowIso = new Date().toISOString();
+  const needsAssistance = pancakeConversationNeedsAssistance(pancakeConv.tags, page.needAssistanceTagName);
   return prisma.conversation.create({
     data: {
       externalId,
       fakeUserId: customer.id,
       customerName: customer.name || 'Khách hàng',
-      status: 'BOT',
+      status: needsAssistance ? 'HUMAN' : 'BOT',
+      handoffReason: needsAssistance ? 'PANCAKE_TAG' : null,
       lastMessage: pancakeConv.snippet || 'Cuộc hội thoại từ Pancake',
       metadata: {
         pancakePageId: page.pageId,
@@ -554,6 +586,7 @@ async function upsertPancakeConversation(page: PancakePageConfig, pancakeConv: P
         pancakePageCustomerId: customer.page_customer_id || null,
         pancakeBotTurnStartedAt: nowIso,
         pancakeProductCode: page.productCode || (page.product as any)?.productCode || null,
+        pancakeWarehouseId: page.warehouseId || null,
         trackingStartedAt: nowIso,
         lastProcessedInsertedAt: new Date(0).toISOString(),
       },
@@ -707,7 +740,7 @@ export function buildPosIntroResult(response: any, productCode: string): Automat
 }
 
 export async function submitConfirmedPosOrder(
-  page: { pageId?: string },
+  page: { pageId?: string; warehouseId?: string },
   conversation: { id: string; externalId: string | null; customerName: string | null },
   result: AutomationResult
 ): Promise<AutomationResult> {
@@ -730,7 +763,9 @@ export async function submitConfirmedPosOrder(
   }
 
   const addressParts = result.debug?.addressValidation?.addressParts;
-  const geoIds = addressParts?.province ? await resolvePosGeoIds(addressParts) : {};
+  const geoIds = result.debug?.addressValidation?.geoIds
+    || (addressParts?.province ? await resolvePosGeoIds(addressParts) : {});
+  const streetAddress = posStreetAddress(address, addressParts);
   const response = await createPosOrder({
     bill_full_name: conversation.customerName || 'Khách hàng',
     bill_phone_number: phone,
@@ -743,13 +778,13 @@ export async function submitConfirmedPosOrder(
       variation_info: product.posVariationInfo,
     }],
     shipping_address: {
-      address,
-      full_address: address,
+      address: streetAddress,
+      full_address: streetAddress,
       full_name: conversation.customerName || 'Khách hàng',
       phone_number: phone,
       ...geoIds,
     },
-    warehouse_id: String(product.posWarehouseId || '').trim() || undefined,
+    warehouse_id: String(page.warehouseId || product.posWarehouseId || '').trim() || undefined,
     custom_id: `pancake-${orderDraftId || conversation.id}`,
   });
   const body = response?.data ?? response;
@@ -980,7 +1015,7 @@ async function persistPancakeAutomationResult(
   await syncPancakeSalesTag(page, updated, pageAccessToken, result.tags || []);
 
   if (result.handoff && !isTransientError) {
-    await tagPancakeConversationNeedAssistance(updated, result.handoffReason);
+    await setPancakeConversationNeedAssistance(updated, true, result.handoffReason);
   }
 }
 
@@ -1240,7 +1275,7 @@ async function handleTextMessage(
         : { ...payload, asyncAckSent: asyncAck.wasSent() },
       pageAccessToken,
       Date.now() - start,
-      !orderResult && Boolean(result.debug?.loaded_skills?.includes('sales_consultation'))
+      !orderResult && Boolean(finalResult.retrievedProducts?.length)
     );
   } finally {
     asyncAck.cancel();
@@ -1408,7 +1443,7 @@ async function handleImageMessage(
     },
   });
   if (result.handoff && !isTransientError) {
-    await tagPancakeConversationNeedAssistance(updated, result.handoffReason);
+    await setPancakeConversationNeedAssistance(updated, true, result.handoffReason);
   }
 }
 

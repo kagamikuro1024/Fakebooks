@@ -8,7 +8,7 @@ import { ChatResponseData } from '../ai-gateway/types';
 import { env } from '../../config/env';
 import { ok, fail } from '../../lib/response';
 import { getActiveOrderWorkflowState, maybeHandleOrderWorkflow, OrderWorkflowResult } from '../orders/order-workflow.service';
-import { submitConfirmedPosOrder, tagPancakeConversationNeedAssistance } from '../pancake/pancake.service';
+import { setPancakeConversationNeedAssistance, submitConfirmedPosOrder } from '../pancake/pancake.service';
 
 export const conversationsRouter = Router();
 export const chatRouter = Router();
@@ -104,7 +104,7 @@ async function persistAssistantResult(
         await prisma.message.create({
           data: { conversationId: conversation.id, senderType: 'SYSTEM', content: handoffSystemMessage(result.handoffReason), messageType: 'text' },
         });
-        await tagPancakeConversationNeedAssistance(updated, result.handoffReason);
+        await setPancakeConversationNeedAssistance(updated, true, result.handoffReason);
       }
     }
   } else {
@@ -223,7 +223,7 @@ conversationsRouter.post('/:id/handoff', async (req, res) => {
       },
     });
 
-    await tagPancakeConversationNeedAssistance(updated, reason || 'MANUAL');
+    await setPancakeConversationNeedAssistance(updated, true, reason || 'MANUAL');
 
     return ok(res, updated);
   } catch (error: any) {
@@ -240,6 +240,10 @@ conversationsRouter.post('/:id/resume-ai', async (req, res) => {
     const conversation = await prisma.conversation.findUnique({ where: { id } });
     if (!conversation) {
       return fail(res, 'CONVERSATION_NOT_FOUND', 'Không tìm thấy cuộc hội thoại.', 404);
+    }
+
+    if (!(await setPancakeConversationNeedAssistance(conversation, false))) {
+      return fail(res, 'PANCAKE_TAG_UPDATE_FAILED', 'Không thể tắt tag need assistance trên Pancake.', 502);
     }
 
     const updated = await prisma.conversation.update({
@@ -338,7 +342,10 @@ chatRouter.post('/send', async (req, res) => {
     if (orderResult?.debug?.orderWorkflow === 'confirmed') {
       try {
         result = await submitConfirmedPosOrder(
-          { pageId: String((conversation.metadata as any)?.pancakePageId || env.PANCAKE_PAGE_ID || '') },
+          {
+            pageId: String((conversation.metadata as any)?.pancakePageId || env.PANCAKE_PAGE_ID || ''),
+            warehouseId: String((conversation.metadata as any)?.pancakeWarehouseId || ''),
+          },
           conversation,
           result,
         ) as ChatResponseData;
@@ -490,7 +497,7 @@ chatRouter.post('/send-image', imageUpload.single('image'), async (req, res) => 
         await prisma.message.create({
           data: { conversationId, senderType: 'SYSTEM', content: handoffSystemMessage(result.handoffReason), messageType: 'text' },
         });
-        await tagPancakeConversationNeedAssistance(updated, result.handoffReason);
+        await setPancakeConversationNeedAssistance(updated, true, result.handoffReason);
       }
     } else {
       await prisma.conversation.update({ where: { id: conversationId }, data: { lastMessage: result.reply } });

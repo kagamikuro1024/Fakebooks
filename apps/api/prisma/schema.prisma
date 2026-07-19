@@ -4,7 +4,7 @@ datasource db {
 }
 
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
   binaryTargets = ["native", "debian-openssl-3.0.x"]
 }
 
@@ -14,26 +14,26 @@ enum UserRole {
 }
 
 model User {
-  id           String     @id @default(uuid())
+  id           String    @id @default(uuid())
   name         String
-  email        String     @unique
-  passwordHash String     @map("password_hash")
+  email        String    @unique
+  passwordHash String    @map("password_hash")
   role         UserRole
-  active       Boolean    @default(true)
+  active       Boolean   @default(true)
   sessions     Session[]
-  createdAt    DateTime   @default(now()) @map("created_at")
-  updatedAt    DateTime   @updatedAt @map("updated_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
 
   @@map("users")
 }
 
 model Session {
-  id         String   @id @default(uuid())
-  userId     String   @map("user_id")
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  tokenHash  String   @unique @map("token_hash")
-  expiresAt  DateTime @map("expires_at")
-  createdAt  DateTime @default(now()) @map("created_at")
+  id         String    @id @default(uuid())
+  userId     String    @map("user_id")
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash  String    @unique @map("token_hash")
+  expiresAt  DateTime  @map("expires_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
   lastSeenAt DateTime? @map("last_seen_at")
 
   @@index([userId])
@@ -48,7 +48,7 @@ model Product {
   imageUrl        String?  @map("image_url")
   imageSource     String?  @map("image_source") // EMBEDDED | URL | NONE
   quantity        Int      @default(0)
-  status          String?                       // e.g. "Còn hàng"
+  status          String? // e.g. "Còn hàng"
   description     String?
   price           Decimal? @db.Decimal(15, 2)
   discountPercent Decimal? @map("discount_percent") @db.Decimal(5, 2)
@@ -76,6 +76,7 @@ model PancakePageConfig {
   channelName           String   @default("pancake") @map("channel_name")
   productCode           String?  @map("product_code")
   product               Json?
+  warehouseId           String?  @map("warehouse_id")
   needAssistanceTagId   String?  @map("need_assistance_tag_id")
   needAssistanceTagName String?  @map("need_assistance_tag_name")
   createdAt             DateTime @default(now()) @map("created_at")
@@ -85,19 +86,19 @@ model PancakePageConfig {
 }
 
 model Conversation {
-  id            String    @id @default(uuid())
-  fakeUserId    String?   @map("fake_user_id")
-  externalId    String?   @map("external_id") // Pancake conversation_id
-  customerName  String?   @map("customer_name")
-  status        String    @default("BOT") // BOT | HUMAN | PAUSED
-  lastMessage   String?   @map("last_message")
-  handoffReason String?   @map("handoff_reason")
-  metadata      Json?     @map("metadata") // e.g. { lastProcessedPancakeMessageId, pancakePageId }
+  id            String       @id @default(uuid())
+  fakeUserId    String?      @map("fake_user_id")
+  externalId    String?      @map("external_id") // Pancake conversation_id
+  customerName  String?      @map("customer_name")
+  status        String       @default("BOT") // BOT | HUMAN | PAUSED
+  lastMessage   String?      @map("last_message")
+  handoffReason String?      @map("handoff_reason")
+  metadata      Json?        @map("metadata") // e.g. { lastProcessedPancakeMessageId, pancakePageId }
   messages      Message[]
   aiLogs        AiLog[]
   orderDrafts   OrderDraft[]
-  createdAt     DateTime  @default(now()) @map("created_at")
-  updatedAt     DateTime  @updatedAt @map("updated_at")
+  createdAt     DateTime     @default(now()) @map("created_at")
+  updatedAt     DateTime     @updatedAt @map("updated_at")
 
   @@map("conversations")
 }

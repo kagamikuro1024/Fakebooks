@@ -38,7 +38,7 @@ This skill governs the collection and confirmation of order information.
 4. **Summary & Confirmation**:
    - Before confirming the order, output a compact summary containing product name, qty, name, phone, address, and total price.
    - Keep the summary short; avoid extra explanations.
-   - Ask the customer to reply with "xác nhận" or "đúng" to finalize.
+   - Ask the customer to agree before finalizing. Treat natural affirmative replies such as "ok", "okay", "đúng", "được", "đồng ý", "chốt", "lên đơn", or "xác nhận" as confirmation; reject or correction text is not confirmation.
    - Do not set the order as fully confirmed until they explicitly agree.
 5. **Shipping Status Tool — `get_shipping_status`**:
    - Use for "đơn đang ở đâu", "đơn đã gửi chưa", "bao giờ giao", "mã vận đơn là gì", and equivalent shipping-status questions. Do not use it for cancellation.
