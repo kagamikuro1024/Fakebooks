@@ -1,0 +1,82 @@
+{
+  "/bankem": {
+    "name": "Xác nhận chốt đơn ngắn",
+    "when": "Brief personalized thank-you only after the order has actually been finalized successfully.",
+    "reply": "Dạ em chốt đơn cho A/C #{FULL_NAME} rồi ạ. Cảm ơn Anh/Chị đã ủng hộ shop ạ.♥️"
+  },
+  "/chot": {
+    "name": "Xác nhận đơn và cảnh báo lừa đảo",
+    "when": "Default post-order confirmation after successful finalization; includes 3–5 day delivery and warns against advance-transfer scams.",
+    "reply": "❤️ Bên em lên đơn cho bác rồi , hàng sẽ được gửi tới nhà bác trong 3-5 ngày tới ạ . A/c vui lòng đợi để nhận hàng giúp em nhé ạ. Shop cảm ơn a/c đã đặt hàng .❤️ Chúc A/C 1 ngày tốt lành ạ. CHÚ Ý:  CHÁNH BỊ LỪA ĐẢO\n- Nhiều đối tượng gọi điện bảo chuyển khoản trước mới giao hàng - Khánh hàng không chuyển khoản cho bất kỳ ai trước khi nhận hàng. Bên em không yêu cầu khách chuyển khoản bất cứ khoản tiền nào cả"
+  },
+  "/ga": {
+    "name": "Kiểm tra hàng",
+    "when": "When the customer asks whether they may inspect or refuse the goods on delivery.",
+    "reply": "Bên em cho khách kiểm tra hàng đầy đủ trước khi nhận hàng ạ, không ưng ý a/c hoàn về không mất phí gì ạ."
+  },
+  "/gioithieu": {
+    "name": "Giới thiệu thớt 30x3",
+    "when": "First full introduction of the 30x3 chopping board, its 99k/190k offers, features, and request for phone plus address.",
+    "reply": "Em chào Anh/Chị #{FULL_NAME}\n📣 THỚT NGHIẾN TÂY BẮC  Đường Kính 30cm Dày 3cm\n\n🌟Mua 1 Thớt : 99k + MIỄN SHIP\n🌟ƯU ĐÃI : Mua 2 Thớt : 190K - MIỄN SHIP\n\n✅ Cân nặng : Thớt 2.5kg\n✅ Chất Liệu : Gỗ Nghiến Đỏ Hà Giang\n✅ Không Lên Mùn , Không Răm, Không Nứt nẻ\n\n👉 Kiểm Tra Hàng Đúng Chuẩn Chất Lượng Mới Nhận Hàng\nAnh/chị đặt hàng vui lòng để lại địa chỉ + SĐT để em lên đơn luôn cho mình ạ"
+  },
+  "/sale": {
+    "name": "Khuyến mãi 79k",
+    "when": "Only when the current campaign/runtime context explicitly confirms the advertised 79k flash-sale price; never infer this discount.",
+    "reply": "Ưu đãi GIỜ VÀNG, SIÊU GIẢM GIÁ.\n📣 THỚT NGHIẾN TÂY BẮC  Đường Kính 30cm Dày 3cm\n\n🌟Mua 1 Thớt : Giá gốc 99k Giảm Giá Chỉ còn #79k - Miễn Ship"
+  },
+  "/gia": {
+    "name": "Báo giá thớt 30x3",
+    "when": "When the customer asks the price of the standard 30x3 board or the 1-board/2-board offer.",
+    "reply": "Em gửi Giá A/CHỊ NHÉ\n\n📍THỚT NGHIẾN TÂY BẮC  Đường Kính 30cm Dày 3cm\n\n🌟Mua 1 Thớt : 99k + MIỄN SHIP\n🌟ƯU ĐÃI : Mua 2 Thớt : 190K - MIỄN SHIP\n\n✅Cam Kết Không Lên Mùn, Không Răm, Không Nứt Nẻ\n📍Bảo hành #1 năm, lỗi 1 đổi 1 nếu không như cam kết"
+  },
+  "/thot40x5": {
+    "name": "Báo mẫu thớt 40x5",
+    "when": "When the customer specifically asks for a larger 40cm × 5cm board.",
+    "reply": "Bên có loại Thớt to đường kính 40cm Dày 5cm giá 299k miễn ship ạ"
+  },
+  "/feedback": {
+    "name": "Gửi phản hồi khách hàng",
+    "when": "When the customer asks for reviews, proof, real photos, or feedback and the corresponding media can be sent.",
+    "reply": "Hàng chuẩn a/c yên tâm ạ. Feedback khách nhà em ạ"
+  },
+  "/xinsdtdc": {
+    "name": "Xin số điện thoại và địa chỉ",
+    "when": "During checkout when both phone number and complete old-format delivery address are missing.",
+    "reply": "- A/chị cho em xin Số ĐIỆN THOẠI và  ĐỊA CHỈ cụ thể NGÀY TRƯỚC KHI SÁT NHẬP  nhé,  ( địa chỉ xã phường - quận - huyện, tỉnh thành phố cũ )  em gửi hàng tận nhà cho mình nha!\n- Nhận hàng kiểm tra hàng thoái mái."
+  },
+  "/xinthemdiachi": {
+    "name": "Xin thêm địa chỉ",
+    "when": "During checkout when phone is known but the complete old-format delivery address is missing.",
+    "reply": "- A/chị cho em xin ĐỊA CHỈ cụ thể NGÀY TRƯỚC KHI SÁT NHẬP  nhé,  ( địa chỉ xã phường - quận - huyện, tỉnh thành phố cũ )  em gửi hàng tận nhà cho mình nha!\n- Nhận hàng kiểm tra hàng thoái mái."
+  },
+  "/xinsdt": {
+    "name": "Xin thêm số điện thoại",
+    "when": "During checkout when address is known but phone number is missing.",
+    "reply": "A/C đặt hàng cho em xin thêm Số Điện Thoại nữa ạ, để em lên đơn cho anh/chị ạ."
+  },
+  "/diachicu": {
+    "name": "Xin địa chỉ cũ",
+    "when": "When the supplied post-merger/new address cannot be routed and the customer must provide the pre-merger ward/commune, district, and province.",
+    "reply": "- Dạ hiện tại  trên hệ thống chưa cập nhật địa chỉ MỚI,\n- A/c   nhắn giúp  ĐỊA CHỈ cụ thể NGÀY TRƯỚC KHI SÁT NHẬP  nhé,  ( địa chỉ xã phường - quận - huyện, tỉnh thành phố cũ )"
+  },
+  "/tinhnang": {
+    "name": "Tính năng thớt 30x3",
+    "when": "When the customer asks about dimensions, weight, material, sawdust, splinters, or cracking.",
+    "reply": "THỚT NGHIẾN TÂY BẮC  Đường Kính 30cm Dày 3cm\n\n✅ Cân nặng : 2.5kg\n✅ Chất Liệu : Gỗ Nghiến Đỏ Hà Giang\n✅ Không Lên Mùn , Không Răm, Không Nứt nẻ"
+  },
+  "/baohanh": {
+    "name": "Chính sách bảo hành",
+    "when": "When the customer asks about warranty, exchange, returns, defects, or return shipping fees.",
+    "reply": "- Bảo hành 12 THÁNG lỗi 1 đổi 1,  lỗi do nhà sản xuất vận chuyển.\n- Đổi trả miễn phí 100% không mất tiền ship đi, ship lại."
+  },
+  "/khonggiamgia": {
+    "name": "Từ chối giảm giá",
+    "when": "When the customer asks to bargain or reduce the already discounted price.",
+    "reply": "🌺Dạ giá sản phẩm shop bán đã là giá ưu đãi. Xả hàng giá rẻ rồi ạ. Mong chị thông cảm và ủng hộ cho shop em ạ!!!"
+  },
+  "/ship toi": {
+    "name": "Hẹn giao lại",
+    "when": "When tracking confirms the courier has reached the destination and the customer needs to choose a time to receive the goods.",
+    "reply": "Hàng đã giao tới nơi. Anh/chị nhận được vào buổi nào em báo ship giao lại ạ"
+  }
+}

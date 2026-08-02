@@ -31,7 +31,7 @@ const envSchema = z.object({
   PANCAKE_PROCESS_BACKLOG: z.enum(['true', 'false']).optional().default('false'),
   PANCAKE_CHANNEL_NAME: z.string().optional().default('pancake'),
   PANCAKE_REPLY_ENABLED: z.enum(['true', 'false']).optional().default('true'),
-  PANCAKE_ASYNC_ACK_ENABLED: z.enum(['true', 'false']).optional().default('false'),
+  PANCAKE_ASYNC_ACK_ENABLED: z.enum(['true', 'false']).optional().default('true'),
   PANCAKE_ASYNC_ACK_DELAY_MS: z.coerce.number().optional().default(2500),
   PANCAKE_ASYNC_ACK_MESSAGE: z.string().optional().default('Dạ em đang kiểm tra thông tin cho mình, chờ em một chút nhé ạ.'),
   PANCAKE_NEED_ASSISTANCE_TAG_ID: z.string().optional().default(''),

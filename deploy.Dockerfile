@@ -6,6 +6,7 @@ COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
 COPY packages ./packages
 COPY apps/api ./apps/api
 COPY apps/web ./apps/web
+COPY backend-new/quick_replies.json ./backend-new/quick_replies.json
 ENV VITE_API_BASE_URL=/api
 RUN pnpm install --frozen-lockfile && pnpm build
 

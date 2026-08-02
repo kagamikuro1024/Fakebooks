@@ -12,6 +12,7 @@ import { ordersRouter } from './modules/orders/orders.routes';
 import { pancakeRouter, ensurePancakePageConfigsTable } from './modules/pancake/pancake.routes';
 import { pancakePosRouter } from './modules/pancake/pancake-pos.routes';
 import { startPancakePolling } from './modules/pancake/pancake.service';
+import { ensureQuickReplyMediaTable } from './modules/pancake/quick-reply-media';
 import { authRouter } from './modules/auth/auth.routes';
 import { usersRouter } from './modules/users/users.routes';
 import { requireAuth } from './modules/auth/auth.middleware';
@@ -64,6 +65,7 @@ export function createApp() {
 
 async function bootstrap() {
   await ensurePancakePageConfigsTable();
+  await ensureQuickReplyMediaTable();
   await provisionInitialAdmin(prisma, {
     email: env.ADMIN_EMAIL,
     password: env.ADMIN_PASSWORD,

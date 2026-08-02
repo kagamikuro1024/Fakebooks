@@ -1,11 +1,21 @@
 import { Router } from 'express';
 import { randomUUID } from 'crypto';
+import multer from 'multer';
 import prisma from '../../lib/prisma';
 import { ok, fail } from '../../lib/response';
 import { env } from '../../config/env';
 import { invalidatePancakeRuntimeCache } from './pancake.service';
+import { listQuickReplyMedia, replaceQuickReplyImages } from './quick-reply-media';
 
 export const pancakeRouter = Router();
+
+const quickReplyImageUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 8 * 1024 * 1024, files: 30 },
+  fileFilter: (_req, file, cb) => /^image\/(jpeg|png|webp|gif)$/.test(file.mimetype)
+    ? cb(null, true)
+    : cb(new Error('Chỉ chấp nhận ảnh JPG, PNG, WEBP hoặc GIF')),
+});
 
 interface PancakePageConfigRow {
   id: string;
@@ -314,6 +324,24 @@ async function updatePage(id: string, input: PancakePageConfigInput) {
     WHERE "id" = ${id}
   `;
 }
+
+pancakeRouter.get('/quick-replies', async (_req, res) => {
+  try {
+    return ok(res, { presets: await listQuickReplyMedia() });
+  } catch (error: any) {
+    return fail(res, 'GET_QUICK_REPLY_MEDIA_FAILED', error.message || 'Không lấy được ảnh quick reply.', 500);
+  }
+});
+
+pancakeRouter.put('/quick-replies/images', quickReplyImageUpload.array('images', 30), async (req, res) => {
+  try {
+    const command = String(req.body.command || '').trim().toLowerCase();
+    const imageUrls = await replaceQuickReplyImages(command, (req.files as Express.Multer.File[]) || []);
+    return ok(res, { command, imageUrls });
+  } catch (error: any) {
+    return fail(res, 'SAVE_QUICK_REPLY_MEDIA_FAILED', error.message || 'Không lưu được ảnh quick reply.');
+  }
+});
 
 pancakeRouter.get('/pages', async (_req, res) => {
   try {

@@ -6,6 +6,7 @@ import {
   generateSessionToken,
   hashToken,
   sessionExpiresAt,
+  shouldUseSecureCookie,
   SESSION_DURATION_MS,
 } from './auth.security';
 
@@ -44,5 +45,10 @@ describe('auth.security', () => {
     const expires = sessionExpiresAt(now);
     expect(expires.getTime() - now.getTime()).toBe(SESSION_DURATION_MS);
     expect(SESSION_DURATION_MS).toBe(8 * 60 * 60 * 1000);
+  });
+
+  it('only marks cookies secure when the public site uses HTTPS', () => {
+    expect(shouldUseSecureCookie('https://shop.example.com')).toBe(true);
+    expect(shouldUseSecureCookie('http://54.169.247.236:7860')).toBe(false);
   });
 });

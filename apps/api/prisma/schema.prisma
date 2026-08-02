@@ -146,6 +146,7 @@ model OrderDraft {
   rawAddress            String?      @map("raw_address")
   normalizedAddress     String?      @map("normalized_address")
   addressValidation     Json?        @map("address_validation")
+  addressReaskCount     Int          @default(0) @map("address_reask_count")
   items                 Json?
   totalAmount           Decimal?     @map("total_amount") @db.Decimal(15, 2)
   finalConfirmationText String?      @map("final_confirmation_text")

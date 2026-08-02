@@ -68,6 +68,13 @@ class RetrievedProductDTO(BaseModel):
     posVariationInfo: Optional[Dict[str, Any]] = None
 
 
+class OrderLine(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    productCode: str
+    quantity: int = 1
+
+
 class OrderSlots(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -76,6 +83,7 @@ class OrderSlots(BaseModel):
     selectedProductName: Optional[str] = None
     productCode: Optional[str] = None
     quantity: Optional[int] = None
+    items: Optional[List[OrderLine]] = None
     name: Optional[str] = None
     phone: Optional[str] = None
     address: Optional[str] = None
@@ -93,7 +101,7 @@ class ChatResponseData(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     reply: str
-    confidence: float
+    confidence: float = Field(ge=0, le=1)
     handoff: bool
     handoffReason: Optional[str] = None
     tags: List[str] = Field(default_factory=list)

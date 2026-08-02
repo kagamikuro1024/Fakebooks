@@ -113,20 +113,20 @@ curl -sS -X POST 'https://pages.fm/api/v1/pages/271873612667077/generate_page_ac
 List conversations:
 
 ```bash
-curl -sS 'https://pages.fm/api/public_api/v2/pages/949434838251404/conversations?page_access_token=YOUR_PAGE_ACCESS_TOKEN&unread_first=true'
+curl -sS 'https://pages.fm/api/public_api/v2/pages/103105008990308/conversations?page_access_token=YOUR_PAGE_ACCESS_TOKEN&unread_first=true'
 ```
 
 Fetch messages:
 
 ```bash
-curl -sS 'https://pages.fm/api/public_api/v1/pages/949434838251404/conversations/949434838251404_36431850946458140/messages?page_access_token=YOUR_PAGE_ACCESS_TOKEN'
+curl -sS 'https://pages.fm/api/public_api/v1/pages/103105008990308/conversations/103105008990308_36431850946458140/messages?page_access_token=YOUR_PAGE_ACCESS_TOKEN'
 ```
 
 Send inbox reply:
 
 ```bash
 curl -sS -X POST \
-  'https://pages.fm/api/public_api/v1/pages/949434838251404/conversations/949434838251404_36431850946458140/messages?page_access_token=YOUR_PAGE_ACCESS_TOKEN' \
+  'https://pages.fm/api/public_api/v1/pages/103105008990308/conversations/103105008990308_36431850946458140/messages?page_access_token=YOUR_PAGE_ACCESS_TOKEN' \
   -H 'Content-Type: application/json' \
   -d '{"action":"reply_inbox","message":"Hello from Pancake API"}'
 ```

@@ -5,6 +5,10 @@ export const SESSION_DURATION_MS = 8 * 60 * 60 * 1000;
 export const SESSION_COOKIE_NAME = 'fakebook_session';
 export const MIN_PASSWORD_LENGTH = 12;
 
+export function shouldUseSecureCookie(publicBaseUrl: string): boolean {
+  return new URL(publicBaseUrl).protocol === 'https:';
+}
+
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }

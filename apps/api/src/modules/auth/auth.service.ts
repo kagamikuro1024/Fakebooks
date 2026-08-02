@@ -9,6 +9,7 @@ import {
   MIN_PASSWORD_LENGTH,
   SESSION_DURATION_MS,
   SESSION_COOKIE_NAME,
+  shouldUseSecureCookie,
 } from './auth.security';
 import type { AuthUser } from '../../types/express';
 import type { Response, CookieOptions } from 'express';
@@ -30,7 +31,7 @@ export function cookieOptions(maxAgeMs: number = SESSION_DURATION_MS): CookieOpt
     sameSite: 'lax',
     path: '/',
     maxAge: maxAgeMs,
-    secure: env.NODE_ENV === 'production',
+    secure: shouldUseSecureCookie(env.PUBLIC_BASE_URL),
   };
 }
 
@@ -43,7 +44,7 @@ export function clearSessionCookie(res: Response) {
     httpOnly: true,
     sameSite: 'lax',
     path: '/',
-    secure: env.NODE_ENV === 'production',
+    secure: shouldUseSecureCookie(env.PUBLIC_BASE_URL),
   });
 }
 

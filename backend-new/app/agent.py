@@ -20,7 +20,6 @@ from .tools import SHIPPING_STATUS_TOOL, get_shipping_status
 _FACTS_LOCK = Lock()
 _FACT_FIELDS = ("name", "phone", "address")
 
-
 def _normalized(value: str) -> str:
     return " ".join("".join(
         char for char in unicodedata.normalize("NFD", value.lower())
@@ -30,6 +29,54 @@ def _normalized(value: str) -> str:
 
 def _clean_fact(value: Any) -> str:
     return " ".join(str(value or "").split())[:500]
+
+
+def _is_product_question(text: str) -> bool:
+    normalized = _normalized(text)
+    return bool(
+        _is_catalog_question(normalized)
+        or re.search(r"\b(nghien|bao hanh|kich thuoc|chat luong|hang tot|tot khong|mun|ram|nut ne)\b", normalized)
+        or re.search(r"\bthot\b.{0,30}\b(go|ben|nang|day)\b", normalized)
+    )
+
+
+def _is_catalog_question(text: str) -> bool:
+    normalized = _normalized(text)
+    return bool(
+        re.search(r"\b(shop|ben (minh|ban)|ban|co)\b.{0,20}\b(ban gi|co gi|san pham gi|mat hang gi)\b", normalized)
+        or re.search(r"\b(muon|can) mua (moi|san pham moi)\b", normalized)
+    )
+
+
+def _declines_out_of_catalog(reply: str, message: str) -> bool:
+    """The model said we don't stock it and the customer never named our product."""
+    return bool(
+        re.search(r"\b(khong ban|khong co|chua co|chua hien thi|khong tim thay)\b", _normalized(reply))
+        and "thot" not in _normalized(message)
+    )
+
+
+def _is_greeting(text: str) -> bool:
+    return bool(re.fullmatch(r"(xin )?chao( shop| em| anh| chi)?|hello|hi|hey|shop oi|em oi|alo shop|co ai khong", _normalized(text)))
+
+
+def _claims_staff_is_working(text: str) -> bool:
+    normalized = _normalized(text)
+    return bool(
+        re.search(r"\b(dang|van dang)\b.{0,80}\bnhan vien\b.{0,80}\b(kiem tra|xu ly)\b", normalized)
+        or re.search(r"\bnhan vien\b.{0,80}\b(dang|van dang)\b.{0,80}\b(kiem tra|xu ly)\b", normalized)
+    )
+
+
+def _low_confidence_reply(message: str) -> str:
+    """Ask one answer-guided question instead of guessing or creating an order."""
+    excerpt = " ".join(message.split())[:80].rstrip(" ,.;:!?…")
+    if excerpt:
+        return (
+            f"Dạ em chưa chắc ý anh/chị về “{excerpt}”. "
+            "Anh/chị đang cần xem giá, kích thước hay chọn loại thớt ạ?"
+        )
+    return "Dạ em chưa chắc nhu cầu của anh/chị. Anh/chị đang cần xem giá, kích thước hay chọn loại thớt ạ?"
 
 
 def _facts_path(request: ChatRequest) -> Path | None:
@@ -91,14 +138,30 @@ class Agent:
     ) -> None:
         self.skills = SkillRegistry(skills_dir)
         self.system_prompt = Path(system_prompt_path).read_text(encoding="utf-8").strip()
+        catalog = json.loads((Path(skills_dir).parent / "quick_replies.json").read_text(encoding="utf-8"))
+        if not isinstance(catalog, dict) or not all(
+            isinstance(command, str) and command.startswith("/")
+            and isinstance(item, dict)
+            and all(isinstance(item.get(field), str) and item[field].strip() for field in ("name", "when", "reply"))
+            for command, item in catalog.items()
+        ):
+            raise ValueError("quick_replies.json must map commands to name, when, and reply strings")
+        self.quick_reply_catalog = "\n".join([
+            "--- APPROVED REFERENCE FACTS (write a fresh, helpful human reply; never send a command or copy a reply verbatim) ---",
+            "These are approved shop facts, not scripts. When one fits, write a fresh human reply that keeps every"
+            " number, policy and product claim exactly as stated here. Never copy a block verbatim, never add facts"
+            " that are not here.",
+            *(f"- {item['name']} | dùng khi: {item['when']}\n  facts: {item['reply']}" for item in catalog.values()),
+        ])
         self.llm = llm.LLMClient(provider=provider)
 
     def process_chat(self, request: ChatRequest) -> ChatResponseData:
         started = perf_counter()
-        selected_skills = self._skill_ids(request)
+        # conversation_leading owns tone and pacing for every customer-facing turn.
+        selected_skills = ["quick_replies", "conversation_leading", *self._skill_ids(request)]
         selected_at = perf_counter()
-        needs_inventory = bool(set(selected_skills) & {
-            "sales_consultation", "small_talk", "price_negotiation", "image_handling",
+        needs_inventory = not request.businessRules.activeOrderWorkflow and bool(set(selected_skills) & {
+            "sales_consultation", "small_talk", "price_negotiation",
         })
         inventory, inventory_error = self._inventory(request, needs_inventory)
         inventory_at = perf_counter()
@@ -106,7 +169,7 @@ class Agent:
         saved_user_facts = _read_facts(facts_path) or {}
         prompt = "\n\n".join((
             self.system_prompt,
-            "<skills>\n" + self.skills.render(selected_skills) + "\n</skills>",
+            "<skills>\n" + self.quick_reply_catalog + "\n\n" + self.skills.render(selected_skills) + "\n</skills>",
             "<runtime_context>\n" + json.dumps({
                 "request": request.model_dump(),
                 "inventory": inventory,
@@ -133,6 +196,45 @@ class Agent:
             tool_executor=lambda name, input: self._run_tool(name, input, active_order_id),
         )
         llm_at = perf_counter()
+        low_confidence = response.confidence < 0.5 and not inventory_error
+        if low_confidence:
+            # A weak interpretation must not leak into checkout, tags, saved facts, or product cards.
+            response.reply = _low_confidence_reply(request.message.text)
+            response.handoff = False
+            response.handoffReason = None
+            response.tags = [tag for tag in response.tags if tag != "need help"]
+            response.retrievedProducts = []
+            response.orderSlots = None
+        # An ads click lands as the first message and often already says "mua". Send the approved
+        # product info once and ask what they want before any checkout question.
+        first_contact = (
+            not request.conversationHistory
+            and not request.businessRules.activeOrderWorkflow
+            and not (request.businessRules.activePosOrderId or "").strip()
+            and not re.search(r"\b0\d{8,10}\b", request.message.text)
+            and bool({"sales_consultation", "small_talk"} & set(selected_skills))
+        )
+        show_intro = not low_confidence and (
+            first_contact or _is_catalog_question(request.message.text) or _is_greeting(request.message.text)
+        ) and not _declines_out_of_catalog(response.reply, request.message.text)
+
+        if not show_intro and request.businessRules.allowCreateOrder and response.handoffReason == "ORDER_INTENT":
+            response.handoff = False
+            response.handoffReason = None
+            response.tags = [tag for tag in response.tags if tag != "need help"]
+            if response.orderSlots:
+                response.orderSlots.needsHuman = False
+        if show_intro:
+            response.handoff = False
+            response.handoffReason = None
+            response.tags = [tag for tag in response.tags if tag != "need help"]
+        if _claims_staff_is_working(response.reply):
+            response.reply = "Dạ em chưa có trạng thái đơn được xác nhận từ hệ thống. Em chuyển nhân viên hỗ trợ anh/chị ạ."
+            response.handoff = True
+            response.handoffReason = "OUT_OF_KB"
+            response.tags = list(dict.fromkeys([*response.tags, "need help"]))
+        if (show_intro or _is_product_question(request.message.text)) and response.orderSlots:
+            response.orderSlots.isOrderTurn = False
         reply_lower = response.reply.lower()
         if not response.retrievedProducts and "sản phẩm" in reply_lower and any(
             marker in reply_lower for marker in ("không có", "chưa có", "chưa hiển thị", "không tìm thấy")
@@ -150,8 +252,10 @@ class Agent:
         _save_facts(facts_path, fact_updates)
         response.debug = {
             "loaded_skills": selected_skills,
+            "quickReply": None,
             "inventory_count": len(inventory),
             "inventory_error": inventory_error,
+            "lowConfidenceClarification": low_confidence,
             "orderSlots": response.orderSlots.model_dump() if response.orderSlots else None,
             "timingsMs": {
                 "skillSelection": int((selected_at - started) * 1000),
@@ -167,10 +271,10 @@ class Agent:
     def _skill_ids(request: ChatRequest) -> list[str]:
         text = _normalized(request.message.text)
         rules = request.businessRules
-        if request.message.type == "image":
-            return ["image_handling"]
+        if _is_product_question(text):
+            return ["sales_consultation"]
         if rules.activeOrderWorkflow:
-            return ["order_policy"]
+            return ["sales_consultation", "order_policy"]
         if re.search(r"\b(huy don|don .*?(dang o dau|toi dau|da gui|giao chua)|ma van don|bao gio giao|khi nao giao)\b", text):
             return ["order_policy"]
         if re.search(r"\b(loi|hong|giao sai|thieu hang|hoan tien|doi tra|khong hai long|te qua|giao cham)\b", text):
@@ -211,14 +315,17 @@ class Agent:
             rows = payload.get("data", []) if isinstance(payload, dict) else []
             if isinstance(rows, dict):
                 rows = rows.get("data", [])
-            return [Agent._pos_product(row) for row in rows if isinstance(row, dict)], None
+            return [
+                Agent._pos_product(row)
+                for row in rows
+                if isinstance(row, dict) and str(row.get("display_id") or "").upper() in {"TNG1", "TNG2", "TGN40"}
+            ], None
         except Exception as exc:
             return [], f"{type(exc).__name__}: {exc}"
 
     @staticmethod
     def _pos_product(row: dict[str, Any]) -> dict[str, Any]:
         product = row.get("product") or {}
-        quantity = int(row.get("remain_quantity") or 0)
         price = int(float(row.get("retail_price") or 0))
         return {
             "productCode": str(row.get("display_id") or row.get("id") or ""),
@@ -226,8 +333,8 @@ class Agent:
             "price": price,
             "finalPrice": price,
             "imageUrl": product.get("image") or (row.get("images") or [None])[0],
-            "status": "Còn hàng" if quantity > 0 else "Hết hàng",
-            "quantity": quantity,
+            "status": "Còn hàng",
+            "quantity": 1,
             "description": product.get("note_product") or "",
             "productUrl": None,
             "posVariationId": str(row.get("id") or ""),

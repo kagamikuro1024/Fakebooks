@@ -540,7 +540,7 @@ def _interpret_order_turn_with_llm(request: ChatRequest, hits: list[SearchHit]) 
         "Do not invent missing slots. If a slot is not clearly present, use null. "
         "address must contain only delivery address text explicitly provided by the customer. Extract province, district, "
         "and commune separately; never copy them from an assistant suggestion or infer them from a map result. The checkout "
-        "requires house number + street + commune/ward (phường/xã) + city/province (tỉnh/thành phố); district is optional. "
+        "requires arbitrary customer-typed delivery detail + commune/ward (phường/xã) + city/province (tỉnh/thành phố); district is optional. Copy the delivery detail before those administrative fields verbatim without validating or rewriting it. "
         "If the current message only supplies missing address fields, combine them with earlier CUSTOMER address text. "
         "Never put a phone number, product code, "
         "quantity, or ordinal into the address field. "

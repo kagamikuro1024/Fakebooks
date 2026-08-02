@@ -271,7 +271,7 @@ export const PancakeConfigPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-fb-text">Pancake Pages</h1>
           <p className="text-sm text-fb-text-muted">
-            Gắn mỗi Facebook page với đúng một sản phẩm để AI trả lời theo page đó.
+            Gắn mỗi Pancake page với đúng một sản phẩm để AI trả lời theo page đó.
           </p>
         </div>
         <button
@@ -305,12 +305,12 @@ export const PancakeConfigPage: React.FC = () => {
             </label>
 
             <div>
-              <label className="block text-sm font-semibold mb-1">Facebook Page ID</label>
+              <label className="block text-sm font-semibold mb-1">Pancake Page ID</label>
               <input
                 value={form.pageId}
                 onChange={(event) => updateField('pageId', event.target.value)}
                 className="w-full px-3 py-2 border border-fb-border rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-fb-blue"
-                placeholder="VD: 1234567890"
+                placeholder="VD: 103105008990308"
               />
             </div>
 

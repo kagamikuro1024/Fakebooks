@@ -39,6 +39,8 @@ def get_shipping_status(input: dict[str, Any]) -> dict[str, Any]:
         )
         response.raise_for_status()
         payload = response.json()
+        if not isinstance(payload, dict) or payload.get("success") is False:
+            return {"ok": False, "error": "POS_LOOKUP_FAILED", "orderId": order_id}
         raw_order = payload.get("data", payload) if isinstance(payload, dict) else {}
         order = raw_order if isinstance(raw_order, dict) else {}
         raw_partner = order.get("partner")

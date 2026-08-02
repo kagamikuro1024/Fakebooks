@@ -1,8 +1,14 @@
 import axios from 'axios';
 
-const API_BASE_URL =
-  (import.meta as any).env?.VITE_API_BASE_URL ||
-  ((import.meta as any).env?.PROD ? '/api' : 'http://localhost:4000/api');
+export function resolveApiBaseUrl(configured: string | undefined, hostname: string): string {
+  if (!configured) return '/api';
+  const apiHost = new URL(configured, window.location.origin).hostname;
+  return ['localhost', '127.0.0.1'].includes(apiHost) && !['localhost', '127.0.0.1'].includes(hostname)
+    ? '/api'
+    : configured;
+}
+
+const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL, window.location.hostname);
 
 export type SessionExpiredHandler = () => void;
 

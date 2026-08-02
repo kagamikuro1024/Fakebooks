@@ -1,4 +1,6 @@
 import axios from 'axios';
+import fs from 'fs';
+import path from 'path';
 import { env } from '../../config/env';
 
 export interface PancakeMessageAttachment {
@@ -81,13 +83,17 @@ export async function listConversations(
   if (options?.order_by) params.append('order_by', options.order_by);
   const url = `${PUBLIC_BASE_V2}/pages/${pageId}/conversations?${params.toString()}`;
   const response = await axios.get(url, { timeout: 20000 });
-  return response.data?.conversations ?? response.data?.data ?? response.data ?? [];
+  if (response.data?.success === false) throw new Error(response.data.message || 'Pancake conversation lookup failed');
+  const data = response.data?.conversations ?? response.data?.data ?? response.data ?? [];
+  return Array.isArray(data) ? data : [];
 }
 
 export async function fetchMessages(pageId: string, conversationId: string, pageAccessToken: string): Promise<any[]> {
   const url = `${PUBLIC_BASE}/pages/${pageId}/conversations/${conversationId}/messages?page_access_token=${encodeURIComponent(pageAccessToken)}`;
   const response = await axios.get(url, { timeout: 20000 });
-  return response.data?.messages ?? response.data?.data ?? response.data ?? [];
+  if (response.data?.success === false) throw new Error(response.data.message || 'Pancake message lookup failed');
+  const data = response.data?.messages ?? response.data?.data ?? response.data ?? [];
+  return Array.isArray(data) ? data : [];
 }
 
 export async function listTags(pageId: string, pageAccessToken: string): Promise<PancakeTag[]> {
@@ -134,7 +140,7 @@ export interface SendMessageOptions {
   action: 'reply_inbox' | 'private_reply' | 'reply_comment' | string;
   message?: string;
   content_ids?: string[];
-  image_url?: string;
+  content_url?: string;
 }
 
 export async function sendMessage(pageId: string, conversationId: string, pageAccessToken: string, options: SendMessageOptions): Promise<any> {
@@ -152,27 +158,37 @@ export async function replyInbox(pageId: string, conversationId: string, message
   return sendMessage(pageId, conversationId, token, { action: 'reply_inbox', message });
 }
 
-export async function replyInboxImage(pageId: string, conversationId: string, imageUrl: string, pageAccessToken: string): Promise<any> {
-  const source = new URL(imageUrl);
-  if (!['http:', 'https:'].includes(source.protocol)) throw new Error('URL ảnh sản phẩm không hợp lệ');
-  const image = await axios.get(imageUrl, {
-    responseType: 'arraybuffer',
-    timeout: 30000,
-    maxContentLength: 15 * 1024 * 1024,
-    headers: { Accept: 'image/*' },
-  });
-  const form = new FormData();
-  form.append('file', new Blob([image.data as any], {
-    type: String(image.headers['content-type'] || 'image/jpeg'),
-  }), source.pathname.split('/').pop() || 'product-image');
-  const upload = await axios.post(
-    `${PUBLIC_BASE}/pages/${pageId}/upload_contents?page_access_token=${encodeURIComponent(pageAccessToken)}`,
-    form,
-    { timeout: 30000 }
-  );
-  const contentId = String(upload.data?.id || '');
-  if (!contentId) throw new Error('Pancake không trả về content_id cho ảnh sản phẩm');
-  return sendMessage(pageId, conversationId, pageAccessToken, { action: 'reply_inbox', content_ids: [contentId] });
+export async function replyInboxImages(pageId: string, conversationId: string, imageUrls: string[], pageAccessToken: string): Promise<any> {
+  if (!imageUrls.length || imageUrls.length > 30) throw new Error('Pancake hỗ trợ từ 1 đến 30 ảnh Facebook mỗi tin nhắn');
+  const contentIds: string[] = [];
+  for (const imageUrl of imageUrls) {
+    let bytes: Uint8Array;
+    let contentType: string;
+    let filename: string;
+    if (imageUrl.startsWith('/static/quick-replies/')) {
+      filename = path.basename(imageUrl);
+      bytes = fs.readFileSync(path.join(__dirname, '../../../storage/quick-replies', filename));
+      contentType = ({ jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif' } as Record<string, string>)[path.extname(filename).slice(1).toLowerCase()] || 'application/octet-stream';
+    } else {
+      const source = new URL(imageUrl);
+      if (!['http:', 'https:'].includes(source.protocol)) throw new Error('URL ảnh sản phẩm không hợp lệ');
+      const image = await axios.get(source.href, { responseType: 'arraybuffer', timeout: 20000 });
+      bytes = new Uint8Array(image.data);
+      contentType = String(image.headers['content-type'] || 'application/octet-stream');
+      filename = source.pathname.split('/').pop() || 'image';
+    }
+    const form = new FormData();
+    form.append('file', new Blob([Uint8Array.from(bytes).buffer], { type: contentType }), filename);
+    const upload = await axios.post(
+      `${PUBLIC_BASE}/pages/${pageId}/upload_contents?page_access_token=${encodeURIComponent(pageAccessToken)}`,
+      form,
+      { timeout: 20000 }
+    );
+    const contentId = String(upload.data?.id || '').trim();
+    if (!contentId) throw new Error('Pancake không trả về content ID cho ảnh');
+    contentIds.push(contentId);
+  }
+  return sendMessage(pageId, conversationId, pageAccessToken, { action: 'reply_inbox', content_ids: contentIds });
 }
 
 export async function getAvatarUrl(pageId: string, psid: string): Promise<string> {

@@ -1,11 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { api, setSessionExpiredHandler } from './api';
+import { api, resolveApiBaseUrl, setSessionExpiredHandler } from './api';
 
 describe('api client', () => {
   beforeEach(() => setSessionExpiredHandler(null));
 
   it('sends credentials', () => {
     expect(api.defaults.withCredentials).toBe(true);
+  });
+
+  it('uses same-origin API when a localhost build is opened remotely', () => {
+    expect(resolveApiBaseUrl('http://localhost:4000/api', '54.169.247.236')).toBe('/api');
+    expect(resolveApiBaseUrl('http://localhost:4000/api', 'localhost')).toBe('http://localhost:4000/api');
   });
 
   it('signals session expiry for protected 401s only', async () => {

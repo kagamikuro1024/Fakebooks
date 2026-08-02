@@ -3,7 +3,8 @@ import { v4 as uuidv4 } from 'uuid';
 import prisma from '../../lib/prisma';
 import { env } from '../../config/env';
 import { AddressValidationResult, validateShippingAddress } from './address.service';
-import { inferPosGeoNames } from '../pancake/pancake-pos.client';
+import { posStreetAddress } from '../pancake/pancake-pos.client';
+import { quickReplyText } from '../pancake/quick-reply-media';
 
 const ACTIVE_ORDER_STATUSES = ['DRAFT', 'ADDRESS_NEEDS_FIX', 'AWAITING_FINAL_CONFIRMATION'];
 let orderDraftStorageAvailable: boolean | null = null;
@@ -19,6 +20,7 @@ export interface OrderWorkflowInput {
   text: string;
   allowStart?: boolean;
   aiResult?: {
+    reply?: string;
     handoff?: boolean;
     handoffReason?: string | null;
     tags?: string[];
@@ -64,10 +66,12 @@ interface OrderDraftRecord {
   rawAddress: string | null;
   normalizedAddress: string | null;
   addressValidation: AddressValidationResult | null;
+  addressReaskCount: number;
   items: unknown;
   totalAmount: number | null;
   finalConfirmationText: string | null;
   confirmedAt: Date | null;
+  createdAt: Date;
 }
 
 interface OrderDraftRow {
@@ -79,10 +83,12 @@ interface OrderDraftRow {
   raw_address: string | null;
   normalized_address: string | null;
   address_validation: AddressValidationResult | null;
+  address_reask_count?: number | null;
   items: unknown;
   total_amount: number | string | null;
   final_confirmation_text: string | null;
   confirmed_at: Date | null;
+  created_at: Date;
 }
 
 interface OrderDraftPatch {
@@ -92,6 +98,7 @@ interface OrderDraftPatch {
   rawAddress?: string | null;
   normalizedAddress?: string | null;
   addressValidation?: AddressValidationResult | null;
+  addressReaskCount?: number;
   items?: unknown;
   totalAmount?: number | null;
   finalConfirmationText?: string | null;
@@ -104,6 +111,7 @@ interface AiOrderSlots {
   selectedProductName?: string | null;
   productCode?: string | null;
   quantity?: number | null;
+  items?: Array<{ productCode?: string | null; quantity?: number | null }> | null;
   phone?: string | null;
   address?: string | null;
   province?: string | null;
@@ -180,10 +188,12 @@ function mapOrderDraftRow(row: OrderDraftRow): OrderDraftRecord {
     rawAddress: row.raw_address,
     normalizedAddress: row.normalized_address,
     addressValidation: row.address_validation,
+    addressReaskCount: Number(row.address_reask_count || 0),
     items: row.items,
     totalAmount: row.total_amount == null ? null : Number(row.total_amount),
     finalConfirmationText: row.final_confirmation_text,
     confirmedAt: row.confirmed_at,
+    createdAt: row.created_at,
   };
 }
 
@@ -216,6 +226,7 @@ async function saveDraft(draft: OrderDraftRecord, patch: OrderDraftPatch): Promi
     rawAddress: patch.rawAddress !== undefined ? patch.rawAddress : draft.rawAddress,
     normalizedAddress: patch.normalizedAddress !== undefined ? patch.normalizedAddress : draft.normalizedAddress,
     addressValidation: patch.addressValidation !== undefined ? patch.addressValidation : draft.addressValidation,
+    addressReaskCount: patch.addressReaskCount ?? draft.addressReaskCount,
     items: patch.items !== undefined ? patch.items : draft.items,
     totalAmount: patch.totalAmount !== undefined ? patch.totalAmount : draft.totalAmount,
     finalConfirmationText: patch.finalConfirmationText !== undefined ? patch.finalConfirmationText : draft.finalConfirmationText,
@@ -229,6 +240,7 @@ async function saveDraft(draft: OrderDraftRecord, patch: OrderDraftPatch): Promi
         raw_address = ${next.rawAddress},
         normalized_address = ${next.normalizedAddress},
         address_validation = ${JSON.stringify(next.addressValidation)}::jsonb,
+        address_reask_count = ${next.addressReaskCount},
         items = ${JSON.stringify(next.items)}::jsonb,
         total_amount = ${next.totalAmount},
         final_confirmation_text = ${next.finalConfirmationText},
@@ -287,15 +299,16 @@ function productPrice(product: ProductDTO): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
-function productToOrderItem(product: ProductDTO, quantity: number): OrderItem {
+export function productToOrderItem(product: ProductDTO, quantity: number): OrderItem {
   const unitPrice = productPrice(product);
+  const lineQuantity = ['TNG1', 'TNG2'].includes(product.productCode?.toUpperCase()) ? 1 : quantity;
   return {
     productId: product.id || null,
     productCode: product.productCode,
     name: product.name,
-    quantity,
+    quantity: lineQuantity,
     unitPrice,
-    lineTotal: unitPrice == null ? null : unitPrice * quantity,
+    lineTotal: unitPrice == null ? null : unitPrice * lineQuantity,
     status: product.status,
     posVariationId: String((product as any).posVariationId || '').trim() || undefined,
     posProductId: String((product as any).posProductId || '').trim() || undefined,
@@ -349,8 +362,8 @@ function normalizeSlotString(value: unknown): string | null {
 
 export function extractVietnameseLocation(address: string | null): { province: string | null; district: string | null } {
   if (!address) return { province: null, district: null };
-  const district = address.match(/(?:^|[,\s])((?:quận|quan|q\.?)\s*[^,]+?)(?=\s+(?:tỉnh|tinh|thành phố|thanh pho|tp\.?)\s*|,|$)/iu)?.[1]?.trim() || null;
-  const province = address.match(/(?:^|[,\s])((?:tỉnh|tinh|thành phố|thanh pho|tp\.?)\s*[^,]+)\s*$/iu)?.[1]?.trim() || null;
+  const district = address.match(/(?:^|[,\s])((?:quận|quan|q\.?|huyện|huyen|thị xã|thi xa)\s*[^,]+?)(?=\s+(?:(?:tỉnh|tinh|thành phố|thanh pho|tp\.?)\s*|tphcm\b|hcm\b|ho chi minh\b|hà nội\b|ha noi\b)|,|$)/iu)?.[1]?.trim() || null;
+  const province = address.match(/(?:^|[,\s])((?:tỉnh|tinh|thành phố|thanh pho|tp\.?)\s*[^,]+|tphcm|hcm|ho chi minh|hà nội|ha noi)\s*$/iu)?.[1]?.trim() || null;
   return { province, district };
 }
 
@@ -372,6 +385,11 @@ function normalizeSlotPhone(value: unknown): string | null {
   return phone ? phone.replace(/[\s.-]/g, '') : null;
 }
 
+export function currentCustomerPhone(text: string, value: unknown): string | null {
+  const phone = normalizeSlotPhone(value);
+  return phone && text.replace(/\D/g, '').includes(phone.replace(/\D/g, '')) ? phone : null;
+}
+
 function normalizeSlotQuantity(value: unknown): number | null {
   const quantity = typeof value === 'number' ? value : Number(value);
   return Number.isInteger(quantity) && quantity > 0 && quantity <= 99 ? quantity : null;
@@ -386,28 +404,51 @@ function productNameScore(candidateName: string, selectedName: string): number {
   return matched / selectedTokens.length;
 }
 
-function selectProductFromAiSlots(slots: AiOrderSlots | null, candidates: ProductDTO[], existingItems: OrderItem[]): ProductDTO | null {
-  if (!hasUsableAiOrderSlots(slots)) return null;
+/** "1 thớt to + 1 thớt bé" is two POS lines, not one. */
+export function orderItemsFromAiSlots(slots: AiOrderSlots | null, candidates: ProductDTO[]): OrderItem[] {
+  if (!hasUsableAiOrderSlots(slots) || !Array.isArray(slots?.items) || slots.items.length < 2) return [];
+  const items = slots.items.flatMap((line) => {
+    const code = normalizeSlotString(line?.productCode)?.toUpperCase();
+    const product = code && candidates.find((candidate) => candidate.productCode?.toUpperCase() === code);
+    return product ? [productToOrderItem(product, normalizeSlotQuantity(line?.quantity) || 1)] : [];
+  });
+  return items.length === slots.items.length ? items : [];
+}
 
-  const productCode = normalizeSlotString(slots?.productCode);
-  if (productCode) {
-    const byCode = candidates.find((product) => product.productCode?.toUpperCase() === productCode.toUpperCase());
-    if (byCode) return byCode;
-  }
+export function selectProductFromAiSlots(slots: AiOrderSlots | null, candidates: ProductDTO[], existingItems: OrderItem[], text = ''): ProductDTO | null {
+  if (hasUsableAiOrderSlots(slots)) {
+    const productCode = normalizeSlotString(slots?.productCode);
+    if (productCode) {
+      const byCode = candidates.find((product) => product.productCode?.toUpperCase() === productCode.toUpperCase());
+      if (byCode) return byCode;
+    }
 
-  const index = normalizeSlotQuantity(slots?.selectedProductIndex);
-  if (index != null && candidates[index - 1]) return candidates[index - 1];
+    const index = normalizeSlotQuantity(slots?.selectedProductIndex);
+    if (index != null && candidates[index - 1]) return candidates[index - 1];
 
-  const selectedName = normalizeSlotString(slots?.selectedProductName);
-  if (selectedName) {
-    const scored = candidates
-      .map((product) => ({ product, score: productNameScore(product.name, selectedName) }))
-      .sort((left, right) => right.score - left.score);
-    if (scored[0]?.score >= 0.5) return scored[0].product;
+    const selectedName = normalizeSlotString(slots?.selectedProductName);
+    if (selectedName) {
+      const scored = candidates
+        .map((product) => ({ product, score: productNameScore(product.name, selectedName) }))
+        .sort((left, right) => right.score - left.score);
+      if (scored[0]?.score >= 0.5) return scored[0].product;
+    }
   }
 
   if (existingItems.length > 0) return null;
-  return null;
+  const orderText = normalize(text);
+  if (/\b(?:cho|lay|mua|dat|chot)\b.*\bthot\b/.test(orderText)) {
+    const requestedCode = /\b40\s*x\s*5\b/.test(orderText)
+      ? 'TGN40'
+      : normalizeSlotQuantity(slots?.quantity) === 2 ? 'TNG2' : 'TNG1';
+    const explicitProduct = candidates.find((product) => product.productCode?.toUpperCase() === requestedCode);
+    if (explicitProduct) return explicitProduct;
+  }
+  const parts = { province: slots?.province, district: slots?.district, commune: slots?.commune };
+  const hasCurrentContact = currentCustomerPhone(text, slots?.phone) || currentCustomerAddress(text, parts, slots?.address);
+  return hasCurrentContact
+    ? candidates.find((product) => product.productCode?.toUpperCase() === 'TNG1') || null
+    : null;
 }
 
 function formatMoney(value: number | null): string {
@@ -443,17 +484,49 @@ function addressDisplayTokens(value: string | null): string[] {
 
 type AddressParts = NonNullable<AddressValidationResult['addressParts']>;
 
+export function addressContainsGeoName(address: string, name?: string | null): boolean {
+  const compact = (value: string) => normalize(value).replace(/[^a-z0-9]+/g, '');
+  const needle = compact(String(name || '').replace(/^(?:thành phố|tp\.?|tỉnh|quận|huyện|thị xã|phường|xã|thị trấn)\s+/iu, ''));
+  return Boolean(needle) && compact(address).includes(needle);
+}
+
+// "to" (tổ), "ap" (ấp) and "khu" are everyday words too — "1 thớt to" is a product size,
+// not an address — so they only count as markers when numbered like a real address unit.
+const ADDRESS_MARKER_RE = /\b(?:nha|so|duong|pho|ngo|ngach|hem|ql|quoc lo|tinh lo|thon|xom|lang|phuong|xa|quan|huyen|thi tran|tp)\b|\b(?:to|ap|khu)\s+\d/;
+const ADMIN_MARKER_RE = /\b(?:phuong|xa|quan|huyen|thi tran|thi xa|tinh|thanh pho|tp)\b/;
+// Product words only veto when no administrative level is present, so a combined
+// "cho 1 thớt về 38 Núi Thành, phường 13, quận Tân Bình" still parses as an address.
+const PRODUCT_INTENT_RE = /\b(?:thot|chiec|combo)\b/;
+
 function hasStreetAddress(value: string | null): boolean {
   if (!value) return false;
   const compact = value.replace(/\s+/g, ' ').trim();
+  const normalized = normalize(compact);
   return compact.length >= 6
     && /(?:^|[\s,])\d+[a-z]?(?:\/\d+[a-z]?)?(?=\s|,|\.|$)/i.test(compact)
+    && ADDRESS_MARKER_RE.test(normalized)
+    && (ADMIN_MARKER_RE.test(normalized) || !PRODUCT_INTENT_RE.test(normalized))
     && addressDisplayTokens(value).length >= 3;
+}
+
+function hasFreeFormDeliveryDetail(value: string | null, parts: AddressParts): boolean {
+  return Boolean(value && posStreetAddress(value, parts).trim());
+}
+
+export function isExplicitAddressCorrection(
+  text: string,
+  correctedAddress: string | null,
+  currentAddress: string | null,
+  previousCommune?: string | null,
+): boolean {
+  return Boolean(correctedAddress && hasStreetAddress(text) && (
+    correctedAddress !== currentAddress || !addressContainsGeoName(correctedAddress, previousCommune)
+  ));
 }
 
 export function getMissingAddressParts(value: string | null, parts: AddressParts): string[] {
   return [
-    ...(!hasStreetAddress(value) ? ['số nhà và tên đường'] : []),
+    ...(!hasFreeFormDeliveryDetail(value, parts) ? ['chi tiết giao hàng'] : []),
     ...(!normalizeSlotString(parts.commune) ? ['phường/xã'] : []),
     ...(!normalizeSlotString(parts.province) ? ['tỉnh/thành phố'] : []),
   ];
@@ -462,10 +535,19 @@ export function getMissingAddressParts(value: string | null, parts: AddressParts
 export function exactCustomerAddress(text: string, parts: AddressParts): string | null {
   const value = text.trim();
   return parts.commune && parts.province
-    && /^(?:(?:nha|so)\s+)?\d{1,5}[a-z]?(?:[/.]\d+[a-z]?)?\s+/i.test(normalize(value))
-    && hasStreetAddress(value)
+    && addressContainsGeoName(value, parts.commune)
+    && addressContainsGeoName(value, parts.province)
+    && hasFreeFormDeliveryDetail(value, parts)
     ? value
     : null;
+}
+
+export function currentCustomerAddress(text: string, parts: AddressParts, extractedAddress?: string | null): string | null {
+  const extracted = normalizeSlotString(extractedAddress);
+  if (extracted && addressContainsGeoName(text, extracted) && (hasStreetAddress(extracted) || exactCustomerAddress(extracted, parts))) return extracted;
+  const line = text.split('\n').find((candidate) => hasStreetAddress(candidate)) || text;
+  const value = line.replace(/^\s*(?:\+?84|0)\d{8,10}[\s,;:-]+/, '').trim();
+  return exactCustomerAddress(value, parts) || (hasStreetAddress(value) ? value : null);
 }
 
 function isIncompleteAddress(value: string | null, parts: AddressParts): boolean {
@@ -504,7 +586,103 @@ function productsFromItems(items: OrderItem[]): ProductDTO[] {
   }));
 }
 
-function buildConfirmationReply(
+const MAX_FIELD_REASKS = 2;
+const REASK_HISTORY_LIMIT = 5;
+
+export type ReaskField = 'product' | 'phone' | 'address';
+
+const REASK_FIELD_LABEL: Record<ReaskField, string> = {
+  product: 'sản phẩm cần đặt',
+  phone: 'số điện thoại nhận hàng',
+  address: 'địa chỉ giao hàng',
+};
+
+/** Which checkout field the draft is still waiting on, derived from the row we already loaded. */
+export function pendingOrderField(draft: Pick<OrderDraftRecord, 'items' | 'phone'>): ReaskField {
+  if (!itemsFromJson(draft.items).length) return 'product';
+  if (!draft.phone) return 'phone';
+  return 'address';
+}
+
+export function countRecentFieldReasks(
+  messages: Array<{ metadata: unknown; createdAt: Date }>,
+  field: ReaskField,
+  since = new Date(0),
+): number {
+  return messages.slice(0, REASK_HISTORY_LIMIT).filter(({ metadata }) =>
+    metadata && typeof metadata === 'object' && (metadata as { reaskField?: unknown }).reaskField === field
+  ).filter(({ createdAt }) =>
+    createdAt >= since
+  ).length;
+}
+
+async function recentFieldReaskCount(conversationId: string, field: ReaskField, since: Date): Promise<number> {
+  const messages = await prisma.message.findMany({
+    where: { conversationId },
+    orderBy: { createdAt: 'desc' },
+    take: REASK_HISTORY_LIMIT,
+    select: { metadata: true, createdAt: true },
+  });
+  return countRecentFieldReasks(messages, field, since);
+}
+
+export function reaskDecision(
+  previousField: ReaskField,
+  currentField: ReaskField,
+  currentCount: number,
+): { count: number; handoff: boolean; track: boolean } {
+  if (previousField !== currentField) return { count: 0, handoff: false, track: false };
+  const count = Number.isFinite(currentCount) ? Math.max(0, Math.floor(currentCount)) : 0;
+  return count >= MAX_FIELD_REASKS
+    ? { count: MAX_FIELD_REASKS, handoff: true, track: false }
+    : { count: count + 1, handoff: false, track: true };
+}
+
+async function buildReaskResult(
+  draft: OrderDraftRecord,
+  patch: OrderDraftPatch,
+  items: OrderItem[],
+  reply: string,
+  tags: string[],
+  field: ReaskField,
+  orderWorkflow: string,
+  debug: Record<string, unknown> = {},
+  products?: ProductDTO[],
+): Promise<OrderWorkflowResult> {
+  const decision = reaskDecision(pendingOrderField(draft), field, await recentFieldReaskCount(draft.conversationId, field, draft.createdAt));
+  const updated = await saveDraft(draft, {
+    ...patch,
+    status: decision.handoff ? 'NEEDS_ASSISTANCE' : patch.status,
+    addressReaskCount: decision.count,
+  });
+  const cards = products || productsFromItems(items);
+
+  if (decision.handoff) {
+    return {
+      reply: `Dạ em chưa ghi nhận được ${REASK_FIELD_LABEL[field]} sau ${MAX_FIELD_REASKS} lần hỏi lại. Em chuyển nhân viên hỗ trợ anh/chị kiểm tra và lên đơn ngay ạ.`,
+      confidence: 0.95,
+      handoff: true,
+      handoffReason: 'REASK_LIMIT',
+      tags: ['Cần hỗ trợ', 'mua'],
+      products: cards,
+      draft: { id: updated.id, status: updated.status },
+      debug: { orderWorkflow: 'reask_handoff', pendingField: field, previousOrderWorkflow: orderWorkflow, orderDraftId: updated.id, addressReaskCount: decision.count, ...debug },
+    };
+  }
+
+  return {
+    reply,
+    confidence: 0.9,
+    handoff: false,
+    handoffReason: null,
+    tags,
+    products: cards,
+    draft: { id: updated.id, status: updated.status },
+    debug: { orderWorkflow, pendingField: field, ...(decision.track ? { reaskField: field } : {}), orderDraftId: updated.id, addressReaskCount: decision.count, ...debug },
+  };
+}
+
+export function buildConfirmationReply(
   customerName: string | null,
   items: OrderItem[],
   phone: string,
@@ -514,22 +692,6 @@ function buildConfirmationReply(
   const displayName = customerName || 'Khách hàng';
   const total = totalAmount(items);
   const validatedAddress = displayOrderAddress(rawAddress, validation.formattedAddress) || rawAddress;
-  const hasDistinctSuggestion = Boolean(validation.formattedAddress) && validatedAddress !== rawAddress;
-
-  let addressNote: string;
-  let addressLines: string;
-  if (validation.status === 'VALID') {
-    addressNote = 'Hệ thống đã kiểm tra được địa chỉ này.';
-    addressLines = hasDistinctSuggestion
-      ? `Địa chỉ khách gửi: ${rawAddress}\nĐịa chỉ gợi ý: ${validatedAddress}\n`
-      : `Địa chỉ giao: ${validatedAddress}\n`;
-  } else if (validation.status === 'CONFIRM' && hasDistinctSuggestion) {
-    addressNote = 'Hệ thống có gợi ý địa chỉ dưới đây, mình kiểm tra lại giúp em nhé.';
-    addressLines = `Địa chỉ khách gửi: ${rawAddress}\nĐịa chỉ gợi ý: ${validatedAddress}\n`;
-  } else {
-    addressNote = 'Hệ thống chưa kiểm tra được địa chỉ này tự động, mình xem giúp em địa chỉ bên dưới có đúng chưa nhé.';
-    addressLines = `Địa chỉ giao: ${rawAddress}\n`;
-  }
 
   return (
     `Dạ em kiểm tra thông tin đơn rồi ạ.\n\n` +
@@ -537,8 +699,7 @@ function buildConfirmationReply(
     `SĐT: ${phone}\n` +
     `Sản phẩm:\n${formatItems(items)}\n` +
     `Tạm tính: ${formatMoney(total)}\n` +
-    `${addressLines}` +
-    `${addressNote}\n\n` +
+    `Địa chỉ: ${validatedAddress}\n\n` +
     `Nếu đúng, mình nhắn "xác nhận" để em lên đơn. Nếu sai, mình gửi lại phần cần sửa giúp em ạ.`
   );
 }
@@ -639,7 +800,8 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
     }
 
     const correctedAddress = normalizeSlotString(slots?.address);
-    if (correctedAddress && correctedAddress !== activeDraft.rawAddress) {
+    const previousParts = (activeDraft.addressValidation as AddressValidationResult | null)?.addressParts;
+    if (isExplicitAddressCorrection(input.text, correctedAddress, activeDraft.rawAddress, previousParts?.commune)) {
       await saveDraft(activeDraft, {
         status: 'DRAFT',
         rawAddress: null,
@@ -661,21 +823,15 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
         activeDraft.addressValidation?.addressParts || {},
       );
       if (missingAddressParts.length) {
-        const updated = await saveDraft(activeDraft, {
+        return buildReaskResult(activeDraft, {
           status: 'ADDRESS_NEEDS_FIX',
           normalizedAddress: null,
           addressValidation: null,
-        });
-        return {
-          reply: `Dạ địa chỉ mình gửi còn thiếu ${missingAddressParts.join(' và ')} ạ. Mình gửi lại giúp em địa chỉ cũ đầy đủ có phường/xã, quận/huyện và tỉnh/thành phố trước khi em lên đơn nhé?`,
-          confidence: 0.95,
-          handoff: false,
-          handoffReason: null,
-          tags: ['Cần địa chỉ', 'Cần sửa địa chỉ', 'mua'],
-          products: productsFromItems(items),
-          draft: { id: updated.id, status: updated.status },
-          debug: { orderWorkflow: 'incomplete_address_after_confirmation', orderDraftId: updated.id },
-        };
+        }, items,
+        `Dạ địa chỉ mình gửi còn thiếu ${missingAddressParts.join(' và ')} ạ. Mình bổ sung giúp em đúng phần này trước khi em lên đơn nhé?`,
+        ['Cần địa chỉ', 'Cần sửa địa chỉ', 'mua'],
+        'address',
+        'incomplete_address_after_confirmation');
       }
       const confirmedAddress = displayOrderAddress(activeDraft.rawAddress, activeDraft.normalizedAddress);
       const updated = await saveDraft(activeDraft, {
@@ -716,6 +872,19 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
       };
     }
 
+    if (slots?.isOrderTurn && normalizeSlotQuantity(slots.quantity) === (items[0]?.quantity || 1)) {
+      return {
+        reply: buildConfirmationReply(input.conversation.customerName, items, activeDraft.phone!, activeDraft.rawAddress!, activeDraft.addressValidation as AddressValidationResult),
+        confidence: 1,
+        handoff: false,
+        handoffReason: null,
+        tags: ['Chờ xác nhận đơn', 'mua'],
+        products: productsFromItems(items),
+        draft: { id: activeDraft.id, status: activeDraft.status },
+        debug: { orderWorkflow: 'repeat_final_confirmation', orderDraftId: activeDraft.id },
+      };
+    }
+
     return null;
   }
 
@@ -729,28 +898,29 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
   const aiProducts = input.aiResult?.retrievedProducts || [];
   const lastProducts = await getLastProductCandidates(input.conversation.id);
   const candidates = uniqueProducts([...lastProducts, ...aiProducts]);
-  if (activeDraft && !hasUsableAiOrderSlots(slots) && !normalizeSlotString(slots?.address)) {
+  if (activeDraft && !hasUsableAiOrderSlots(slots) && !currentCustomerAddress(input.text, { province: slots?.province, district: slots?.district, commune: slots?.commune }, slots?.address)) {
     return null;
   }
 
   const quantity = normalizeSlotQuantity(slots?.quantity) || existingItems[0]?.quantity || 1;
-  const selectedProduct = selectProductFromAiSlots(slots, candidates, existingItems);
-  const items = selectedProduct
+  const multiItems = orderItemsFromAiSlots(slots, candidates);
+  const selectedProduct = multiItems.length ? null : selectProductFromAiSlots(slots, candidates, existingItems, input.text);
+  const items = multiItems.length
+    ? multiItems
+    : selectedProduct
     ? [productToOrderItem(selectedProduct, quantity)]
     : existingItems.length
       ? existingItems.map((item, index) => index === 0 ? { ...item, quantity, lineTotal: item.unitPrice == null ? null : item.unitPrice * quantity } : item)
       : [];
 
-  const phone = normalizeSlotPhone(slots?.phone) || draft.phone;
+  const phone = currentCustomerPhone(input.text, slots?.phone) || draft.phone;
+  const explicitLocation = extractVietnameseLocation(input.text);
   let addressParts: AddressParts = {
-    province: normalizeSlotString(slots?.province),
-    district: normalizeSlotString(slots?.district),
+    province: normalizeSlotString(slots?.province) || explicitLocation.province,
+    district: normalizeSlotString(slots?.district) || explicitLocation.district,
     commune: normalizeSlotString(slots?.commune),
   };
-  if (!addressParts.commune && addressParts.province && hasStreetAddress(input.text)) {
-    addressParts = await inferPosGeoNames(input.text, addressParts);
-  }
-  const slotAddress = exactCustomerAddress(input.text, addressParts) || normalizeSlotString(slots?.address);
+  const slotAddress = currentCustomerAddress(input.text, addressParts, slots?.address);
   const draftAddress = draft.rawAddress;
   const rawAddress = draft.status === 'ADDRESS_NEEDS_FIX' && hasStreetAddress(draftAddress) && !hasStreetAddress(slotAddress)
     ? [draftAddress, slotAddress, addressParts.commune, addressParts.province].filter(Boolean).join(', ')
@@ -766,62 +936,47 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
 
   if (!items.length) {
     const choices = formatProductChoices(candidates);
-    const updated = await saveDraft(draft, { status: 'DRAFT', customerName: input.conversation.customerName });
-    return {
-      reply: choices
+    return buildReaskResult(draft, { status: 'DRAFT', customerName: input.conversation.customerName }, [],
+      choices
         ? `Dạ mình muốn chốt mẫu nào trong các mẫu vừa xem ạ?\n${choices}\n\nMình nhắn số mẫu giúp em nhé.`
         : 'Dạ mình muốn đặt mẫu nào ạ? Mình gửi giúp em tên/mã sản phẩm hoặc chọn lại từ danh sách em vừa tư vấn nhé.',
-      confidence: 0.82,
-      handoff: false,
-      handoffReason: null,
-      tags: ['Cần chọn sản phẩm', 'mua'],
-      products: candidates.slice(0, 3),
-      draft: { id: updated.id, status: updated.status },
-      debug: { orderWorkflow: 'missing_product', orderDraftId: updated.id },
-    };
+      ['Cần chọn sản phẩm', 'mua'],
+      'product',
+      'missing_product',
+      {},
+      candidates.slice(0, 3));
   }
 
   if (!phone) {
-    const updated = await saveDraft(draft, {
+    return buildReaskResult(draft, {
       status: 'DRAFT',
       customerName: input.conversation.customerName,
+      rawAddress,
       items,
       totalAmount: totalAmount(items),
-    });
-    return {
-      reply: `Dạ em chốt ${items[0].name} cho mình được ạ. Mình cho em xin số điện thoại nhận hàng nhé?`,
-      confidence: 0.9,
-      handoff: false,
-      handoffReason: null,
-      tags: ['Cần SĐT', 'mua'],
-      products: productsFromItems(items),
-      draft: { id: updated.id, status: updated.status },
-      debug: { orderWorkflow: 'missing_phone', orderDraftId: updated.id },
-    };
+    }, items,
+    input.aiResult?.reply?.trim() || quickReplyText('/xinsdt')!,
+    ['Cần SĐT', 'mua'],
+    'phone',
+    'missing_phone');
   }
 
   if (!rawAddress) {
-    const updated = await saveDraft(draft, {
+    return buildReaskResult(draft, {
       status: 'DRAFT',
       customerName: input.conversation.customerName,
       phone,
       items,
       totalAmount: totalAmount(items),
-    });
-    return {
-      reply: 'Dạ mình cho em xin địa chỉ để em đặt hàng giúp mình ạ. Mình gửi giúp em địa chỉ cũ có số nhà, đường, phường/xã, quận/huyện và tỉnh/thành phố nha.',
-      confidence: 0.9,
-      handoff: false,
-      handoffReason: null,
-      tags: ['Cần địa chỉ', 'mua'],
-      products: productsFromItems(items),
-      draft: { id: updated.id, status: updated.status },
-      debug: { orderWorkflow: 'missing_address', orderDraftId: updated.id },
-    };
+    }, items,
+    input.aiResult?.reply?.trim() || 'Dạ mình cho em xin địa chỉ để em đặt hàng giúp mình ạ. Mình gửi giúp em địa chỉ cũ có số nhà, đường, phường/xã, quận/huyện và tỉnh/thành phố nha.',
+    ['Cần địa chỉ', 'mua'],
+    'address',
+    'missing_address');
   }
 
   if (missingAddressParts.length) {
-    const updated = await saveDraft(draft, {
+    return buildReaskResult(draft, {
       status: 'ADDRESS_NEEDS_FIX',
       customerName: input.conversation.customerName,
       phone,
@@ -829,18 +984,12 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
       addressValidation: null,
       items,
       totalAmount: totalAmount(items),
-    });
-    return {
-      reply:
-        `Dạ địa chỉ mình gửi còn thiếu ${missingAddressParts.join(' và ')} ạ. Mình gửi lại giúp em địa chỉ cũ đầy đủ có phường/xã, quận/huyện và tỉnh/thành phố nha.`,
-      confidence: 0.9,
-      handoff: false,
-      handoffReason: null,
-      tags: ['Cần địa chỉ', 'Cần sửa địa chỉ', 'mua'],
-      products: productsFromItems(items),
-      draft: { id: updated.id, status: updated.status },
-      debug: { orderWorkflow: 'incomplete_address', orderDraftId: updated.id, rawAddress },
-    };
+    }, items,
+    `Dạ địa chỉ mình gửi còn thiếu ${missingAddressParts.join(' và ')} ạ. Mình bổ sung giúp em đúng phần này nhé?`,
+    ['Cần địa chỉ', 'Cần sửa địa chỉ', 'mua'],
+    'address',
+    'incomplete_address',
+    { rawAddress });
   }
 
   if (!validation) {
@@ -848,7 +997,7 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
   }
 
   if (validation.status === 'INVALID') {
-    const updated = await saveDraft(draft, {
+    return buildReaskResult(draft, {
       status: 'ADDRESS_NEEDS_FIX',
       customerName: input.conversation.customerName,
       phone,
@@ -856,17 +1005,12 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
       addressValidation: validation,
       items,
       totalAmount: totalAmount(items),
-    });
-    return {
-      reply: `Dạ em chưa tìm thấy phường/xã khách gửi trong danh mục địa chỉ của ${addressParts.province || 'tỉnh/thành phố này'} ạ. Mình kiểm tra và gửi lại đúng tên phường/xã giúp em nhé.`,
-      confidence: 0.9,
-      handoff: false,
-      handoffReason: null,
-      tags: ['Cần sửa địa chỉ', 'mua'],
-      products: productsFromItems(items),
-      draft: { id: updated.id, status: updated.status },
-      debug: { orderWorkflow: 'address_needs_fix', orderDraftId: updated.id, addressValidation: validation },
-    };
+    }, items,
+    `Dạ em chưa tìm thấy phường/xã khách gửi trong danh mục địa chỉ của ${addressParts.province || 'tỉnh/thành phố này'} ạ. Mình kiểm tra và gửi lại đúng tên phường/xã giúp em nhé.`,
+    ['Cần sửa địa chỉ', 'mua'],
+    'address',
+    'address_needs_fix',
+    { addressValidation: validation });
   }
 
   if (validation.status === 'UNCHECKED' || validation.status === 'ERROR') {
@@ -899,6 +1043,7 @@ async function handleOrderWorkflow(input: OrderWorkflowInput): Promise<OrderWork
     rawAddress,
     normalizedAddress,
     addressValidation: validation,
+    addressReaskCount: 0,
     items,
     totalAmount: totalAmount(items),
   });

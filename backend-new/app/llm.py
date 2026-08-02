@@ -25,6 +25,7 @@ class LLMClient:
         self.api_key = os.getenv("OPENAI_API_KEY")
         self.base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
         self.timeout_seconds = float(os.getenv("OPENAI_TIMEOUT_SECONDS", "20"))
+        self.temperature = float(os.getenv("OPENAI_TEMPERATURE", "0.3"))
 
     def generate_chat_response(
         self,
@@ -53,7 +54,7 @@ class LLMClient:
             "response_format": {"type": "json_object"},
         }
         if not self.model.lower().startswith(("gpt-5", "o1", "o3", "o4")):
-            kwargs["temperature"] = 0.0
+            kwargs["temperature"] = self.temperature
 
         if tools:
             kwargs["tools"] = tools

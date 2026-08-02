@@ -8,6 +8,7 @@ import { ChatDemoPage } from './pages/ChatDemoPage';
 import { LogsPage } from './pages/LogsPage';
 import { LoginPage } from './pages/LoginPage';
 import { UsersPage } from './pages/UsersPage';
+import { QuickReplyImagesPage } from './pages/QuickReplyImagesPage';
 import { AuthProvider } from './auth/AuthContext';
 import { RequireAuth } from './auth/RequireAuth';
 import { RequireAdmin } from './auth/RequireAdmin';
@@ -38,6 +39,7 @@ export const App: React.FC = () => {
                       <Route path="/" element={<Navigate to="/products" replace />} />
                       <Route path="/products" element={<ProductsPage />} />
                       <Route path="/pancake-pages" element={<PancakeConfigPage />} />
+                      <Route path="/quick-reply-images" element={<QuickReplyImagesPage />} />
                       <Route path="/chat-demo" element={<ChatDemoPage />} />
                       <Route path="/logs" element={<LogsPage />} />
                       <Route

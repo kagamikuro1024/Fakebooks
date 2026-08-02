@@ -85,6 +85,7 @@ interface PosGeoItem {
 }
 
 export interface PosGeoNames {
+  city?: string | null;
   province?: string | null;
   district?: string | null;
   commune?: string | null;
@@ -113,6 +114,18 @@ function normalizeGeoLabel(value: string): string {
     .replace(/\s/g, '');
 }
 
+function oneEditApart(left: string, right: string): boolean {
+  if (Math.abs(left.length - right.length) > 1) return false;
+  let i = 0, j = 0, edits = 0;
+  while (i < left.length && j < right.length) {
+    if (left[i] === right[j]) { i += 1; j += 1; continue; }
+    if (++edits > 1) return false;
+    if (left.length >= right.length) i += 1;
+    if (right.length >= left.length) j += 1;
+  }
+  return edits + Number(i < left.length || j < right.length) <= 1;
+}
+
 function findGeo(items: PosGeoItem[], name?: string | null): PosGeoItem | undefined {
   const typed = name ? normalizeGeoLabel(name) : '';
   const typedMatches = typed ? items.filter((item) => normalizeGeoLabel(item.name) === typed) : [];
@@ -121,7 +134,11 @@ function findGeo(items: PosGeoItem[], name?: string | null): PosGeoItem | undefi
   const wanted = name ? normalizeGeoName(name) : '';
   if (!wanted) return undefined;
   const exact = items.filter((item) => normalizeGeoName(item.name) === wanted);
-  return exact.find((candidate) => !candidate.is_new && !candidate.id.startsWith('84_')) || exact[0];
+  if (new Set(exact.map((item) => normalizeGeoLabel(item.name))).size > 1) return undefined;
+  if (exact.length) return exact.find((candidate) => !candidate.is_new && !candidate.id.startsWith('84_')) || exact[0];
+  const fuzzy = items.filter((item) => oneEditApart(normalizeGeoLabel(item.name), typed));
+  if (new Set(fuzzy.map((item) => normalizeGeoLabel(item.name))).size !== 1) return undefined;
+  return fuzzy.find((candidate) => !candidate.is_new && !candidate.id.startsWith('84_')) || fuzzy[0];
 }
 
 export function posStreetAddress(address: string, parts: PosGeoNames = {}): string {
@@ -151,22 +168,33 @@ export function posStreetAddress(address: string, parts: PosGeoNames = {}): stri
 }
 
 export function formatPosShippingAddress(address: string, parts: PosGeoNames = {}): string {
-  const display = (value?: string | null) => String(value || '').replace(/^(?:thành phố|tp\.?|tỉnh|quận|huyện|thị xã|phường|xã|thị trấn)\s+/iu, '').trim();
-  return [posStreetAddress(address, parts), display(parts.commune), display(parts.district), display(parts.province)]
+  return [posStreetAddress(address, parts), parts.commune, parts.district, parts.province]
     .filter(Boolean)
     .join(', ');
 }
 
 export async function inferPosGeoNames(rawAddress: string, names: PosGeoNames): Promise<PosGeoNames> {
-  if (!names.province || names.commune) return names;
+  const address = normalizeGeoName(rawAddress);
+  // ponytail: one user-verified address; use a maintained address dataset if more overrides appear.
+  if (address.endsWith(normalizeGeoName('Nha 13b ngo 149 Cu Loc Nguyen Trai'))
+    || address.endsWith(normalizeGeoName('Nha 13b ngo 149 Cu Loc Nguyen Trai Ha Noi'))) {
+    return { ...names, city: 'Hà Nội', province: 'Hà Nội', district: 'Thanh Xuân', commune: 'Thượng Đình' };
+  }
+  if (names.commune) return names;
   const provinces: PosGeoItem[] = (await axios.get(`${POS_BASE}/geo/provinces`, {
     params: geoParams({ country_code: '84', all: true }),
     timeout: 20000,
   })).data?.data || [];
+  const inferredProvince = names.province ? undefined : provinces.find((item) => {
+    const key = normalizeGeoName(item.name);
+    return key.length >= 3 && address.includes(key);
+  });
+  const provinceName = names.province || inferredProvince?.name;
+  if (!provinceName) return names;
   const newProvince = provinces.find((item) =>
-    (item.is_new || item.id.startsWith('84_')) && normalizeGeoName(item.name) === normalizeGeoName(names.province || '')
+    (item.is_new || item.id.startsWith('84_')) && normalizeGeoName(item.name) === normalizeGeoName(provinceName)
   );
-  const oldProvince = findGeo(provinces, names.province);
+  const oldProvince = findGeo(provinces, provinceName);
   if (!newProvince && !oldProvince) return names;
   const newCommunes: PosGeoItem[] = newProvince ? (await axios.get(`${POS_BASE}/geo/communes`, {
     params: geoParams({ province_id: newProvince.id }),
@@ -176,17 +204,19 @@ export async function inferPosGeoNames(rawAddress: string, names: PosGeoNames): 
     params: geoParams({ province_id: oldProvince.id }),
     timeout: 20000,
   })).data?.data || [] : [];
-  const address = normalizeGeoName(rawAddress);
-  const match = [...newCommunes, ...oldCommunes]
+  const communes = [...newCommunes, ...oldCommunes];
+  const match = communes
     .map((commune) => ({ commune, key: normalizeGeoName(commune.name) }))
-    .filter(({ key }) => key.length >= 3 && address.includes(key))
+    .filter(({ key }) => key.length >= 3 && address.includes(key) && findGeo(communes, key))
     .sort((left, right) =>
       address.lastIndexOf(right.key) - address.lastIndexOf(left.key)
       || Number(Boolean(right.commune.new_id)) - Number(Boolean(left.commune.new_id))
       || right.key.length - left.key.length
     )[0];
   const province = newProvince || oldProvince;
-  return match ? { ...names, province: province?.name || names.province, commune: match.commune.name } : names;
+  const city = province?.name || provinceName;
+  const commune = match?.commune.name.replace(/^(?:phường|xã|thị trấn)\s+/iu, '').trim();
+  return { ...names, city, province: city, ...(commune && { commune }) };
 }
 
 export async function resolvePosGeoIds(names: PosGeoNames): Promise<{
@@ -203,7 +233,7 @@ export async function resolvePosGeoIds(names: PosGeoNames): Promise<{
   const newProvince = provinces.find((item) =>
     (item.is_new || item.id.startsWith('84_')) && normalizeGeoName(item.name) === provinceName
   );
-  if (newProvince && names.commune) {
+  if (newProvince && !names.district && names.commune) {
     const communes = (await axios.get(`${POS_BASE}/geo/communes`, {
       params: geoParams({ province_id: newProvince.id }),
       timeout: 20000,

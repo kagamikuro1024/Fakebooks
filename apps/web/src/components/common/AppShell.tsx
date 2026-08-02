@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Database, LogOut, MessageSquare, Settings, ShieldAlert, Users } from 'lucide-react';
+import { Database, Images, LogOut, MessageSquare, Settings, ShieldAlert, Users } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
 
 function initials(name: string) {
@@ -20,6 +20,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const navItems = [
     { path: '/products', label: 'CRM Sản phẩm', icon: Database },
     { path: '/pancake-pages', label: 'Pancake Pages', icon: Settings },
+    { path: '/quick-reply-images', label: 'Ảnh Quick Reply', icon: Images },
     { path: '/chat-demo', label: 'Fake Messenger', icon: MessageSquare },
     { path: '/logs', label: 'Nhật ký AI', icon: ShieldAlert },
     ...(user?.role === 'ADMIN' ? [{ path: '/users', label: 'Users', icon: Users }] : []),
